@@ -374,18 +374,29 @@ async function campusProfileForm(campus){
   box.appendChild(remove);
 
   $('faqItems').appendChild(box);
-};const savedFaqText = String(existing.faq_text || '');
-const savedFaqPairs = savedFaqText.split(/\n\s*\n(?=Q:\s)/);
-
+};
+const savedFaqText = String(existing.faq_text || '').replace(/\r\n?/g, '\n').trim();
+const savedFaqPairs = savedFaqText ? savedFaqText.split(/\n\s*\n(?=Q:[ \t])/i) : [];
+const legacyFaqEntries = [];
 savedFaqPairs.forEach(entry => {
-  const match = entry.match(/^Q:\s*(.*?)\r?\nA:\s*([\s\S]*)$/);
-  if (!match) return;
-
+  const match = entry.match(/^Q:[ \t]*([\s\S]+?)\nA:[ \t]*([\s\S]*)$/i);
+  if (!match || !match[1].trim() || !match[2].trim()) { legacyFaqEntries.push(entry); return; }
   $('addFaqItem').click();
   const box = $('faqItems').lastElementChild;
   box.querySelector('.faq-question').value = match[1].trim();
   box.querySelector('.faq-answer').value = match[2].trim();
 });
+if (legacyFaqEntries.length) {
+  const label = document.createElement('label');
+  label.textContent = 'Existing unstructured FAQ text (edit or clear to remove)';
+  const input = document.createElement('textarea');
+  input.id = 'legacyFaqText';
+  input.rows = 4;
+  input.style.cssText = 'display:block;width:100%;margin:8px 0;padding:10px;';
+  input.value = legacyFaqEntries.join('\n\n');
+  label.appendChild(input);
+  $('faqItems').before(label);
+}
  $('campusProfileEditForm').onsubmit=async e=>{
   e.preventDefault();
   const form=e.currentTarget;const data=new FormData(form);
@@ -394,19 +405,16 @@ savedFaqPairs.forEach(entry => {
   const payload={campus_id:campus.id,updated_at:new Date().toISOString()};
   fields.forEach(([key])=>{payload[key]=String(data.get(key)||'').trim()||null});
   const faqPairs = [...document.querySelectorAll('#faqItems .faq-item')]
-  .map(box => ({
-    question: box.querySelector('.faq-question').value.trim(),
-    answer: box.querySelector('.faq-answer').value.trim()
-  }))
-  .filter(item => item.question && item.answer);
-
-if (faqPairs.length) {
-  payload.faq_text = faqPairs
-    .map(item => `Q: ${item.question}\nA: ${item.answer}`)
-    .join('\n\n');
-} else {
-  payload.faq_text = existing.faq_text || null;
-}
+    .map(box => ({
+      question: box.querySelector('.faq-question').value.trim(),
+      answer: box.querySelector('.faq-answer').value.trim()
+    }));
+  if (faqPairs.some(item => Boolean(item.question) !== Boolean(item.answer))) {
+    setStatus('campusProfileStatus','Please complete both the question and answer, or remove the incomplete question.','error');return;
+  }
+  const legacyText = $('legacyFaqText')?.value.trim() || '';
+  payload.faq_text = [legacyText, ...faqPairs.filter(item => item.question && item.answer)
+    .map(item => `Q: ${item.question}\nA: ${item.answer}`)].filter(Boolean).join('\n\n') || null;
   const urls=(payload.gallery_urls||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
   if(urls.some(x=>!/^https:\/\//i.test(x))){setStatus('campusProfileStatus','Use HTTPS links for campus photos.','error');return;}
   try{
