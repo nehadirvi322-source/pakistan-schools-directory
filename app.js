@@ -294,6 +294,12 @@ function renderAdmin(){
 function showModal(title,body){$('modalTitle').textContent=title;$('modalBody').innerHTML=body;$('modalOverlay').hidden=false;}
 function closeModal(){$('modalOverlay').hidden=true;$('modalBody').innerHTML='';}
 function schoolForm(school){const edit=!!school;showModal(edit?t('editSchool'):t('createSchool'),'<form id="schoolEditForm" class="formgrid"><label><span>'+t('nameEn')+'</span><input name="name" maxlength="250" required value="'+escapeHTML(school?.name||'')+'" /></label><label><span>'+t('nameUr')+'</span><input name="name_ur" maxlength="250" value="'+escapeHTML(school?.name_ur||'')+'" /></label><label class="full"><span>'+t('website')+'</span><input name="website" type="url" placeholder="https://example.com" value="'+escapeHTML(school?.website||'')+'" /></label><div class="full formrow"><button class="primary" type="submit">'+t('save')+'</button><button class="outlined" id="cancelSchool" type="button">'+t('cancel')+'</button></div><div class="full status" id="schoolFormStatus"></div></form>');$('cancelSchool').onclick=closeModal;$('schoolEditForm').onsubmit=async (event)=>{event.preventDefault();const data=new FormData(event.currentTarget);const payload={name:String(data.get('name')||'').trim(),name_ur:String(data.get('name_ur')||'').trim()||null,website:String(data.get('website')||'').trim()||null};try {if(!payload.name)throw Error('School name is required.');await request('/rest/v1/schools'+(edit?'?id=eq.'+encodeURIComponent(school.id):''),{method:edit?'PATCH':'POST',body:edit?payload:{...payload,school_type:'private'},authenticated:true,prefer:'return=minimal'});closeModal();await loadAdmin();setStatus('adminMessage',t('schoolSaved'),'ok');}catch(error){setStatus('schoolFormStatus',friendlyError(error),'error')}};}
+function readFeePlan(raw){
+ const text=String(raw||'');
+ try{const v=JSON.parse(text);if(v&&v.format==='schoolsbridge-fees-v1'&&Array.isArray(v.rows)&&Array.isArray(v.additional))return {legacy:String(v.legacy||''),rows:v.rows,additional:v.additional,offers:String(v.offers||''),video:String(v.video||'')};}catch{}
+ return {legacy:text,rows:[],additional:[],offers:'',video:''};
+}
+
 async function campusProfileForm(campus){
  if(!campus||!state.isAdmin)return;
  const fields=[
@@ -312,7 +318,9 @@ async function campusProfileForm(campus){
   const rows=await request('/rest/v1/campus_profiles?select=*&campus_id=eq.'+encodeURIComponent(campus.id)+'&limit=1',{authenticated:true});
   existing=Array.isArray(rows)?(rows[0]||{}):{};
  }catch(error){setStatus('adminMessage','Profile details are not ready yet. First run the supplied Supabase migration. '+friendlyError(error),'error');return;}
- const inputs=fields.map(([key,label,rows])=>'<label class="full"><span>'+escapeHTML(label)+'</span><textarea name="'+key+'" rows="'+rows+'" maxlength="10000" style="width:100%;resize:vertical;border:1px solid #cddde9;border-radius:10px;padding:12px;font:inherit;color:#163447">'+escapeHTML(existing[key]||'')+'</textarea></label>').join('');
+ const feePlan=readFeePlan(existing.tuition_fee);
+ const inputs=fields.map(([key,label,rows])=>'<label class="full"><span>'+escapeHTML(label)+'</span><textarea name="'+key+'" rows="'+rows+'" maxlength="10000" style="width:100%;resize:vertical;border:1px solid #cddde9;border-radius:10px;padding:12px;font:inherit;color:#163447">'+escapeHTML((key==='tuition_fee'?feePlan.legacy:existing[key])||'')+'</textarea></label>').join('');
+ const feeEditor = `<div class="full"><h3>Grade-wise fees (PKR)</h3><p>Enter verified amounts only. Monthly and annual amounts must be entered separately. Leave unknown discounts blank.</p><div id="feeRows"></div><button type="button" id="addFeeRow">+ Add Grade Fee</button><h3>Additional fees</h3><div id="extraRows"></div><button type="button" id="addExtraRow">+ Add Additional Fee</button><label style="display:block;margin-top:12px">Verified offers (one per line)<textarea id="feeOffers" rows="3" style="width:100%"></textarea></label><label style="display:block">Approved campus video (direct HTTPS MP4 or WebM URL)<input id="campusVideo" type="url" style="width:100%"></label></div>`;
  const faqEditor = '<div class="full"><h3>Frequently Asked Questions</h3><div id="faqItems"></div><button type="button" id="addFaqItem">+ Add Question</button></div>';
  const photoEditor = `
   <div class="full">
@@ -325,9 +333,19 @@ async function campusProfileForm(campus){
   </div>
 `;
  showModal('Edit campus profile — '+campus.campus_name,
- '<form class="formgrid" id="campusProfileEditForm"><p class="full secondary">Only verified information should be published. School phone numbers are never displayed on the public profile. Parent reviews will require separate moderation.</p><label class="full"><span>'+escapeHTML(t('schoolType'))+'</span><select name="school_type">'+schoolTypeOptions(campus.school_type||'')+'</select></label>'+inputs+photoEditor+faqEditor+
+ '<form class="formgrid" id="campusProfileEditForm"><p class="full secondary">Only verified information should be published. School phone numbers are never displayed on the public profile. Parent reviews will require separate moderation.</p><label class="full"><span>'+escapeHTML(t('schoolType'))+'</span><select name="school_type">'+schoolTypeOptions(campus.school_type||'')+'</select></label>'+inputs+feeEditor+photoEditor+faqEditor+
  '<div class="full formrow"><button class="primary" type="submit">Save profile details</button><button id="cancelCampusProfile" type="button">Cancel</button></div><div class="full status" id="campusProfileStatus"></div></form>');
  $('cancelCampusProfile').onclick=closeModal;
+ function addPricingRow(container, values, isExtra){
+  const row=document.createElement('div');row.style.cssText='border:1px solid #cddde9;border-radius:10px;padding:12px;margin:8px 0;display:grid;gap:8px';
+  const keys=isExtra?[['name','Charge name','text'],['amount','Amount (PKR)','number'],['period','Payment frequency','text']]:[['grade','Grade / class','text'],['period','Fee period','select'],['original','Original fee (PKR)','number'],['discounted','Discounted fee (optional, PKR)','number']];
+  for(const [key,label,type] of keys){const wrap=document.createElement('label');wrap.textContent=label;const input=document.createElement(type==='select'?'select':'input');if(type==='select'){for(const v of ['monthly','annual','term']){const o=document.createElement('option');o.value=v;o.textContent=v;input.append(o);}}else{input.type=type;if(type==='number'){input.min='0';input.step='1';}}input.dataset.feeKey=key;input.style.cssText='display:block;width:100%;padding:8px';input.value=values[key]??(type==='select'?'monthly':'');wrap.append(input);row.append(wrap);}
+  const remove=document.createElement('button');remove.type='button';remove.textContent='Remove';remove.onclick=()=>row.remove();row.append(remove);$(container).append(row);
+ }
+ $('addFeeRow').onclick=()=>addPricingRow('feeRows',{},false);
+ $('addExtraRow').onclick=()=>addPricingRow('extraRows',{},true);
+ feePlan.rows.forEach(v=>addPricingRow('feeRows',v,false));feePlan.additional.forEach(v=>addPricingRow('extraRows',v,true));$('feeOffers').value=feePlan.offers;$('campusVideo').value=feePlan.video;
+
  $('addCampusPhoto').onclick = () => {
   const box = document.createElement('div');
   box.className = 'campus-photo-item';
@@ -404,6 +422,17 @@ if (legacyFaqEntries.length) {
   if(chosenType&&!SCHOOL_TYPES.includes(chosenType)){setStatus('campusProfileStatus','Please choose a valid school type.','error');return;}
   const payload={campus_id:campus.id,updated_at:new Date().toISOString()};
   fields.forEach(([key])=>{payload[key]=String(data.get(key)||'').trim()||null});
+  const collectPricing=id=>[...$(id).children].map(row=>Object.fromEntries([...row.querySelectorAll('[data-fee-key]')].map(el=>[el.dataset.feeKey,el.value.trim()])));
+  const rows=collectPricing('feeRows').filter(v=>v.grade||v.original||v.discounted);
+  const additional=collectPricing('extraRows').filter(v=>v.name||v.amount||v.period);
+  const validAmount=v=>v!==''&&/^\d+$/.test(v)&&Number.isSafeInteger(Number(v));
+  if(rows.some(v=>!v.grade||!validAmount(v.original)||!['monthly','annual','term'].includes(v.period)||(v.discounted!==''&&(!validAmount(v.discounted)||Number(v.discounted)>Number(v.original))))||additional.some(v=>!v.name||!validAmount(v.amount)||!v.period)){setStatus('campusProfileStatus','Complete fee rows and enter valid PKR amounts. Discounts cannot exceed original fees.','error');return;}
+  const video=$('campusVideo').value.trim();
+  if(video){try{const u=new URL(video);if(u.protocol!=='https:'||! /\.(mp4|webm)$/i.test(u.pathname))throw Error();}catch{setStatus('campusProfileStatus','Enter a direct HTTPS MP4 or WebM video URL.','error');return;}}
+  const offers=$('feeOffers').value.trim();
+  const feeData={format:'schoolsbridge-fees-v1',legacy:payload.tuition_fee||'',rows,additional,offers,video};
+  payload.tuition_fee=(rows.length||additional.length||offers||video)?JSON.stringify(feeData):payload.tuition_fee;
+  if((payload.tuition_fee||'').length>10000){setStatus('campusProfileStatus','Fee information exceeds 10,000 characters. Shorten the entries.','error');return;}
   const faqPairs = [...document.querySelectorAll('#faqItems .faq-item')]
     .map(box => ({
       question: box.querySelector('.faq-question').value.trim(),
