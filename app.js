@@ -303,6 +303,25 @@ function readFeePlan(raw){
  return {legacy:text,rows:[],additional:[],offers:'',video:''};
 }
 
+function parseSchoolVideo(raw){
+ const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password)throw Error('Use a valid HTTPS video link.');
+ const host=u.hostname.toLowerCase();let id='';
+ if(host==='youtu.be')id=u.pathname.split('/')[1];
+ else if(['youtube.com','www.youtube.com','m.youtube.com','www.youtube-nocookie.com'].includes(host))id=u.pathname==='/watch'?u.searchParams.get('v'):u.pathname.match(/^\/(?:embed|shorts)\/([^/]+)\/?$/)?.[1];
+ if(id&&/^[A-Za-z0-9_-]{11}$/.test(id))return {url:'https://www.youtube.com/watch?v='+id,id};
+ if(/\.(mp4|webm)$/i.test(u.pathname))return {url:u.href,id:''};
+ throw Error('Use a YouTube link or a direct HTTPS MP4/WebM link.');
+}
+async function uploadCampusVideo(campusId,file){
+ if(!state.isAdmin||!state.userToken)throw Error('Administrator sign-in required.');
+ const ext={'video/mp4':'mp4','video/webm':'webm'}[file.type];
+ if(!ext||!file.size||file.size>52428800)throw Error('Choose an MP4 or WebM video up to 50 MB.');
+ const base=state.config.supabaseUrl.replace(/\/$/,'');
+ const path='campuses/'+encodeURIComponent(campusId)+'/'+crypto.randomUUID()+'.'+ext;
+ const response=await fetch(base+'/storage/v1/object/school-videos/'+path,{method:'POST',headers:{apikey:state.config.publishableKey,Authorization:'Bearer '+state.userToken,'Content-Type':file.type,'x-upsert':'false'},body:file});
+ if(!response.ok)throw Error('Video upload failed: '+await response.text());
+ return base+'/storage/v1/object/public/school-videos/'+path;
+}
 async function campusProfileForm(campus){
  if(!campus||!state.isAdmin)return;
  const fields=[
@@ -323,7 +342,7 @@ async function campusProfileForm(campus){
  }catch(error){setStatus('adminMessage','Profile details are not ready yet. First run the supplied Supabase migration. '+friendlyError(error),'error');return;}
  const feePlan=readFeePlan(existing.tuition_fee);
  const inputs=fields.map(([key,label,rows])=>'<label class="full"><span>'+escapeHTML(label)+'</span><textarea name="'+key+'" rows="'+rows+'" maxlength="10000" style="width:100%;resize:vertical;border:1px solid #cddde9;border-radius:10px;padding:12px;font:inherit;color:#163447">'+escapeHTML((key==='tuition_fee'?feePlan.legacy:existing[key])||'')+'</textarea></label>').join('');
- const feeEditor = `<div class="full"><h3>Grade-wise fees (PKR)</h3><p>Enter verified amounts only. Monthly and annual amounts must be entered separately. Leave unknown discounts blank.</p><div id="feeRows"></div><button type="button" id="addFeeRow">+ Add Grade Fee</button><h3>Additional fees</h3><div id="extraRows"></div><button type="button" id="addExtraRow">+ Add Additional Fee</button><label style="display:block;margin-top:12px">Verified offers (one per line)<textarea id="feeOffers" rows="3" style="width:100%"></textarea></label><label style="display:block">Approved campus video (direct HTTPS MP4 or WebM URL)<input id="campusVideo" type="url" style="width:100%"></label></div>`;
+ const feeEditor = `<div class="full"><h3>Grade-wise fees (PKR)</h3><p>Enter verified amounts only. Monthly and annual amounts must be entered separately. Leave unknown discounts blank.</p><div id="feeRows"></div><button type="button" id="addFeeRow">+ Add Grade Fee</button><h3>Additional fees</h3><div id="extraRows"></div><button type="button" id="addExtraRow">+ Add Additional Fee</button><label style="display:block;margin-top:12px">Verified offers (one per line)<textarea id="feeOffers" rows="3" style="width:100%"></textarea></label></div><div class="full"><h3>School video</h3><p>Upload an approved MP4/WebM video (max 50 MB), or paste a YouTube or direct video link. Uploaded videos are public. Clear the link and save to remove the video.</p><label>Video link<input id="campusVideo" type="url" style="width:100%"></label><label>Upload or replace video<input id="campusVideoFile" type="file" accept="video/mp4,video/webm" style="width:100%"></label><button type="button" id="clearCampusVideo">Remove video</button></div>`;
  const faqEditor = '<div class="full"><h3>Frequently Asked Questions</h3><div id="faqItems"></div><button type="button" id="addFaqItem">+ Add Question</button></div>';
  const photoEditor = `
   <div class="full">
@@ -347,7 +366,7 @@ async function campusProfileForm(campus){
  }
  $('addFeeRow').onclick=()=>addPricingRow('feeRows',{},false);
  $('addExtraRow').onclick=()=>addPricingRow('extraRows',{},true);
- feePlan.rows.forEach(v=>addPricingRow('feeRows',v,false));feePlan.additional.forEach(v=>addPricingRow('extraRows',v,true));$('feeOffers').value=feePlan.offers;$('campusVideo').value=feePlan.video;
+ feePlan.rows.forEach(v=>addPricingRow('feeRows',v,false));feePlan.additional.forEach(v=>addPricingRow('extraRows',v,true));$('feeOffers').value=feePlan.offers;$('campusVideo').value=existing.video_url===null||existing.video_url===undefined?feePlan.video:existing.video_url; $('clearCampusVideo').onclick=()=>{$('campusVideo').value='';$('campusVideoFile').value='';};
 
  $('addCampusPhoto').onclick = () => {
   const box = document.createElement('div');
@@ -430,11 +449,13 @@ if (legacyFaqEntries.length) {
   const additional=collectPricing('extraRows').filter(v=>v.name||v.amount||v.period);
   const validAmount=v=>v!==''&&/^\d+$/.test(v)&&Number.isSafeInteger(Number(v));
   if(rows.some(v=>!v.grade||!validAmount(v.original)||!['monthly','annual','term'].includes(v.period)||(v.discounted!==''&&(!validAmount(v.discounted)||Number(v.discounted)>Number(v.original))))||additional.some(v=>!v.name||!validAmount(v.amount)||!v.period)){setStatus('campusProfileStatus','Complete fee rows and enter valid PKR amounts. Discounts cannot exceed original fees.','error');return;}
-  const video=$('campusVideo').value.trim();
-  if(video){try{const u=new URL(video);if(u.protocol!=='https:'||! /\.(mp4|webm)$/i.test(u.pathname))throw Error();}catch{setStatus('campusProfileStatus','Enter a direct HTTPS MP4 or WebM video URL.','error');return;}}
+  let video=$('campusVideo').value.trim();
+  const videoFile=$('campusVideoFile').files[0];
+  try{if(videoFile){if(!['video/mp4','video/webm'].includes(videoFile.type)||!videoFile.size||videoFile.size>52428800)throw Error('Choose MP4 or WebM up to 50 MB.');}else if(video)video=parseSchoolVideo(video).url;}catch(error){setStatus('campusProfileStatus',error.message,'error');return;}
+  payload.video_url=video||null;
   const offers=$('feeOffers').value.trim();
-  const feeData={format:'schoolsbridge-fees-v1',legacy:payload.tuition_fee||'',rows,additional,offers,video};
-  payload.tuition_fee=(rows.length||additional.length||offers||video)?JSON.stringify(feeData):payload.tuition_fee;
+  const feeData={format:'schoolsbridge-fees-v1',legacy:payload.tuition_fee||'',rows,additional,offers,video:''};
+  payload.tuition_fee=(rows.length||additional.length||offers)?JSON.stringify(feeData):payload.tuition_fee;
   if((payload.tuition_fee||'').length>10000){setStatus('campusProfileStatus','Fee information exceeds 10,000 characters. Shorten the entries.','error');return;}
   const faqPairs = [...document.querySelectorAll('#faqItems .faq-item')]
     .map(box => ({
@@ -449,8 +470,9 @@ if (legacyFaqEntries.length) {
     .map(item => `Q: ${item.question}\nA: ${item.answer}`)].filter(Boolean).join('\n\n') || null;
   const urls=(payload.gallery_urls||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
   if(urls.some(x=>!/^https:\/\//i.test(x))){setStatus('campusProfileStatus','Use HTTPS links for campus photos.','error');return;}
+  const submit=form.querySelector('button[type="submit"]');submit.disabled=true;
   try{
-   
+   if(videoFile){setStatus('campusProfileStatus','Uploading video…','');payload.video_url=await uploadCampusVideo(campus.id,videoFile);}
 const photoFiles = [...document.querySelectorAll('#campusPhotoItems .campus-photo-file')]
   .flatMap(input => Array.from(input.files || []));
 
@@ -470,7 +492,7 @@ if (photoFiles.length > 0) {
     await request('/rest/v1/campuses?id=eq.'+encodeURIComponent(campus.id),{method:'PATCH',body:{school_type:chosenType||null},authenticated:true,prefer:'return=minimal'});
    }
    closeModal();await loadAdmin();await loadPublic();setStatus('adminMessage','Campus profile saved. School Type updated if changed.','ok');
-  }catch(error){setStatus('campusProfileStatus','Could not save: '+friendlyError(error),'error');}
+  }catch(error){setStatus('campusProfileStatus','Could not save: '+friendlyError(error),'error');}finally{submit.disabled=false;}
  };
 }
 

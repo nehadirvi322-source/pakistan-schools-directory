@@ -25,7 +25,7 @@ body[dir=rtl] .school-whatsapp-float{right:auto;left:20px}
 </style>
 <style>
 .profile-tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--border);margin:15px 0 20px}.profile-tabs button{background:none;border:0;border-bottom:3px solid transparent;padding:12px;color:var(--muted);font-weight:650}.profile-tabs button[aria-selected=true]{color:var(--teal);border-bottom-color:var(--teal)}.profile-tabs button:focus-visible{outline:2px solid var(--teal)}.value[hidden],.tab-panel[hidden]{display:none!important}.about-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,0.8fr);gap:22px;align-items:start}.about-layout .value{white-space:pre-wrap;line-height:1.75;overflow-wrap:anywhere}.about-media img,.about-media video{width:100%;border-radius:14px;display:block;max-height:360px;object-fit:contain;background:#edf5f4}.fee-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--border);border-radius:12px;padding:14px;margin:9px 0}.fee-name{flex:1;min-width:100px;font-weight:750}.fee-price{font-weight:750}.fee-old{color:var(--muted);text-decoration:line-through;font-size:13px}.fee-save{color:#096c64;background:#e2f5f1;padding:5px 8px;border-radius:7px;font-size:13px}.fee-period{font-size:12px;color:var(--muted);display:block;font-weight:400}.fee-offers{display:flex;gap:8px;flex-wrap:wrap}.facility-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:16px}.facility-item{border:1px solid var(--border);padding:12px;border-radius:10px}.card h2::after{content:'';display:block;width:70px;height:3px;background:var(--teal);border-radius:3px;margin-top:9px}@media(max-width:650px){.about-layout,.facility-list{grid-template-columns:1fr}.fee-row .btn{font-size:13px;padding:8px}}
-</style></head>
+</style><style>.school-video-frame{position:relative;aspect-ratio:16/9;background:#173549 center/cover no-repeat;border-radius:14px;overflow:hidden;display:grid;place-items:center}.school-video-frame video,.school-video-frame iframe{width:100%;height:100%;max-height:none;border:0;object-fit:contain;background:#173549}.school-video-play{border:0;border-radius:999px;background:#087f72;color:white;padding:14px 20px;font-weight:750}.school-video-brand{display:flex;justify-content:flex-end;padding:6px 0}.school-video-brand img{width:130px;height:auto;max-height:40px;object-fit:contain;background:transparent}.school-video-frame p{color:white}</style></head>
 <body>
 <header><div class="top"><a class="brand" href="./">SchoolsBridge.ai</a><div class="top-actions"><a class="btn" href="./" id="backLink" data-i18n="back">← Find schools</a><button class="lang" id="languageButton" type="button">اردو</button></div></div></header>
 <main class="wrap">
@@ -91,6 +91,15 @@ function readFeePlan(raw){
 }
 function activateTab(group,key){const list=document.querySelectorAll('[id^="'+group+'-"][role="tab"]');for(const b of list){const active=b.id===group+'-'+key+'-tab';b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;$(b.getAttribute('aria-controls')).hidden=!active;}}
 for(const group of ['about','fee']){const buttons=[...document.querySelectorAll('[id^="'+group+'-"][role="tab"]')];buttons.forEach((b,i)=>{b.onclick=()=>activateTab(group,b.id.slice(group.length+1,-4));b.onkeydown=e=>{let next=i;if(e.key==='ArrowRight')next=(i+(lang==='ur'?-1:1)+buttons.length)%buttons.length;else if(e.key==='ArrowLeft')next=(i+(lang==='ur'?1:-1)+buttons.length)%buttons.length;else if(e.key==='Home')next=0;else if(e.key==='End')next=buttons.length-1;else return;e.preventDefault();buttons[next].click();buttons[next].focus();};});buttons[0].click();}
+function parseSchoolVideo(raw){
+ const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password)throw Error('Use a valid HTTPS video link.');
+ const host=u.hostname.toLowerCase();let id='';
+ if(host==='youtu.be')id=u.pathname.split('/')[1];
+ else if(['youtube.com','www.youtube.com','m.youtube.com','www.youtube-nocookie.com'].includes(host))id=u.pathname==='/watch'?u.searchParams.get('v'):u.pathname.match(/^\/(?:embed|shorts)\/([^/]+)\/?$/)?.[1];
+ if(id&&/^[A-Za-z0-9_-]{11}$/.test(id))return {url:'https://www.youtube.com/watch?v='+id,id};
+ if(/\.(mp4|webm)$/i.test(u.pathname))return {url:u.href,id:''};
+ throw Error('Use a YouTube link or a direct HTTPS MP4/WebM link.');
+}
 function renderPricing(plan,whatsappLink,schoolCampus){
  const money=v=>'PKR '+Number(v).toLocaleString('en-PK');
  const add=(parent,tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;el.textContent=text;parent.append(el);return el;};
@@ -102,8 +111,15 @@ function renderPricing(plan,whatsappLink,schoolCampus){
  for(const item of String(profile.facilities||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean))add(facilities,'div','facility-item',item);
  if(!facilities.children.length)add(facilities,'div','placeholder',T('missing'));
  field('tuition_fee',plan.legacy);document.querySelector('[data-field="tuition_fee"]').hidden=!!grades.children.length&&!plan.legacy;
- const video=safeUrl(plan.video);const photo=String(profile.gallery_urls||'').split(/\r?\n/).map(safeUrl).find(Boolean);
- if(video&&/\.(mp4|webm)$/i.test(new URL(video).pathname)){const el=document.createElement('video');el.controls=true;el.preload='none';el.src=video;if(photo)el.poster=photo;media.append(el);}else if(photo){const el=document.createElement('img');el.src=photo;el.alt=schoolCampus;el.loading='lazy';el.referrerPolicy='no-referrer';media.append(el);}else add(media,'div','placeholder',T('missingPhotos'));
+  const photo=String(profile.gallery_urls||'').split(/\r?\n/).map(safeUrl).find(Boolean);
+  let video=null;try{video=parseSchoolVideo(profile.video_url??plan.video);}catch{}
+  if(video){
+   const frame=add(media,'div','school-video-frame','');
+   if(video.id){const play=add(frame,'button','school-video-play',lang==='ur'?'ویڈیو چلائیں':'▶ Play school video');play.type='button';if(photo)frame.style.backgroundImage='url("'+photo.replace(/["\\]/g,encodeURIComponent)+'")';play.onclick=()=>{const el=document.createElement('iframe');el.src='https://www.youtube-nocookie.com/embed/'+video.id+'?autoplay=1';el.title='School video';el.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';el.allowFullscreen=true;el.referrerPolicy='strict-origin-when-cross-origin';frame.replaceChildren(el);};}
+   else{const el=document.createElement('video');el.controls=true;el.playsInline=true;el.preload='metadata';el.src=video.url;if(photo)el.poster=photo;el.addEventListener('error',()=>{const msg=document.createElement('p');msg.textContent=lang==='ur'?'ویڈیو دستیاب نہیں':'Video unavailable';frame.replaceChildren(msg);});frame.append(el);}
+   const brand=add(media,'div','school-video-brand','');const logo=document.createElement('img');logo.src='schoolsbridge-full-logo.png';logo.alt='SchoolsBridge.ai';logo.onerror=()=>{brand.textContent='SchoolsBridge.ai';};brand.append(logo);
+  }else if(photo){const el=document.createElement('img');el.src=photo;el.alt=schoolCampus;el.loading='lazy';el.referrerPolicy='no-referrer';media.append(el);}else add(media,'div','placeholder',T('missingPhotos'));
+
 }
 function render(){
  $('notice').hidden=true;$('profilePage').hidden=false;
