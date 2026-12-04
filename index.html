@@ -147,6 +147,26 @@ header .topbar nav .sb-resource-link:hover,header .topbar nav .sb-resource-link:
 @media(max-width:1100px){header .topbar{flex-wrap:wrap}header .topbar nav{justify-content:flex-start;width:100%}}
 @media(max-width:650px){header .topbar nav{flex-wrap:nowrap;overflow-x:auto;padding:3px 2px 8px;justify-content:flex-start}header .topbar nav>*{flex:none}header .topbar nav .sb-resource-link{font-size:13px} .sb-resources{grid-template-columns:1fr}.sb-resource{padding:20px;scroll-margin-top:145px}}
 </style>
+<style>
+.sb-featured{margin:10px 0 40px;scroll-margin-top:150px}
+.sb-featured .headline h2{color:#004773;margin:0}
+.sb-featured-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sb-featured-track{display:flex;gap:18px;overflow-x:auto;scroll-snap-type:x mandatory;padding:8px 2px 16px;scroll-behavior:smooth}
+.sb-featured-card{flex:0 0 calc((100% - 36px)/3);min-width:0;scroll-snap-align:start;border:1px solid #d9e9ed;border-radius:18px;background:#fff;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 5px 14px #0047730c}
+.sb-featured-photo{height:180px;background:linear-gradient(125deg,#004773,#087f72);position:relative;display:grid;place-items:center;color:#fff}
+.sb-featured-photo>img{width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
+.sb-featured-info{padding:18px;display:flex;flex-direction:column;gap:9px;flex:1}
+.sb-featured-info h3{font-size:19px;color:#004773;margin:0;overflow-wrap:anywhere}
+.sb-featured-info p{margin:0;font-size:14px;color:#425e70;overflow-wrap:anywhere}
+.sb-featured-name{display:flex;align-items:center;gap:12px}
+.sb-featured-name img{width:56px;height:56px;object-fit:contain;border:1px solid #d9e9ed;border-radius:10px;padding:4px;flex:none}
+.sb-featured-tags{display:flex;gap:6px;flex-wrap:wrap}
+.sb-featured-fee{border-top:1px solid #e1ebef;padding-top:9px;margin-top:auto}
+.sb-featured-actions{display:flex;gap:7px;flex-wrap:wrap}
+.sb-featured-actions a{font-size:13px;padding:9px 12px;flex:1}
+@media(max-width:960px){.sb-featured-card{flex-basis:calc((100% - 18px)/2)}}
+@media(max-width:620px){.sb-featured-card{flex-basis:88%}.sb-featured-photo{height:155px}}
+</style>
 </head>
 <body>
  <header><div class="topbar"><a class="brand" href="#" id="homeLink" aria-label="SchoolsBridge.ai home"><span class="brand-icon"><img src="schoolsbridge-mark.png" alt="" width="46" height="46"></span><span class="brand-light">Schools<span class="brand-bridge">Bridge</span><span class="brand-dot">.ai</span></span></a><nav aria-label="Main navigation"><button id="navDirectory" class="active" type="button" data-i18n="directory">Find Schools</button><a class="sb-resource-link" href="#sb-guides"><span class="home-en">Guides</span><span class="home-ur">رہنما اصول</span></a><a class="sb-resource-link" href="#sb-blog"><span class="home-en">Blog</span><span class="home-ur">بلاگ</span></a><a class="sb-resource-link" href="#sb-about"><span class="home-en">About Us</span><span class="home-ur">ہمارے بارے میں</span></a><a class="sb-resource-link" href="#sb-calendar"><span class="home-en">School Calendar</span><span class="home-ur">اسکول کیلنڈر</span></a><a class="sb-resource-link" href="#sb-careers"><span class="home-en">Careers</span><span class="home-ur">ملازمتیں</span></a><button id="navAdmin" type="button" hidden aria-hidden="true" tabindex="-1" data-i18n="admin">Super Admin</button><button id="languageButton" type="button" aria-label="Switch language">اردو</button></nav></div></header>
@@ -168,6 +188,9 @@ header .topbar nav .sb-resource-link:hover,header .topbar nav .sb-resource-link:
     <div class="searchgrid"><label><span data-i18n="searchSchool">Search schools…</span><input id="nameFilter" data-ph="searchSchool" placeholder="Search schools…" autocomplete="off" /></label><label><span data-i18n="province">Province / territory</span><select id="provinceFilter"><option>All provinces</option></select></label><label><span data-i18n="district">District</span><select id="districtFilter"><option>All districts</option></select></label><label><span data-i18n="tehsil">Tehsil</span><select id="tehsilFilter"><option>All tehsils</option></select></label><button class="search-submit" id="searchSchoolsButton" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.4-4.4"/></svg><span class="home-en">Search</span><span class="home-ur">تلاش کریں</span></button></div>
     <div class="toolbar"><button id="clearFilters" type="button" data-i18n="clearFilters">Clear filters</button></div>
    </section>
+<section class="sb-featured" id="sbFeatured" aria-labelledby="sbFeaturedTitle" hidden>
+<div class="headline"><h2 id="sbFeaturedTitle"><span class="home-en">Featured schools</span><span class="home-ur">نمایاں اسکول</span></h2><div class="sb-featured-controls"><button type="button" id="sbFeaturedPrev" aria-label="Previous featured schools">‹</button><button type="button" id="sbFeaturedNext" aria-label="Next featured schools">›</button><a class="actionbtn" href="#schoolResults"><span class="home-en">View all schools</span><span class="home-ur">تمام اسکول دیکھیں</span></a></div></div>
+<p id="sbFeaturedStatus" class="status" role="status"></p><div id="sbFeaturedTrack" class="sb-featured-track" tabindex="0" aria-label="Featured school cards"></div></section>
    <section class="listings-section" id="schoolResults"><div class="headline"><h2 data-i18n="explore">Explore private schools</h2><span class="secondary" id="searchCount"></span></div><p class="status" id="publicNotice"></p><div id="schoolCards" class="cards"></div></section>
    <section class="value-props" id="whySchoolsBridge" aria-label="Why use SchoolsBridge.ai">
     <div class="value-card"><span class="value-icon" aria-hidden="true">⌕</span><h3><span class="home-en">Discover schools</span><span class="home-ur">اسکول دریافت کریں</span></h3><p><span class="home-en">Search private school campuses by province, district and tehsil, all in one place.</span><span class="home-ur">پاکستان بھر میں نجی اسکولوں کو صوبے، ضلع اور تحصیل کے مطابق تلاش کریں۔</span></p></div>

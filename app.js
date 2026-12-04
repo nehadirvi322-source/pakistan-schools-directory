@@ -162,7 +162,7 @@ async function loadPublicCatalogTable(table,columns){
 }
 async function loadPublic(){
  if(!validSetup()){
-  state.connected=false;state.publicCampuses=[];
+  state.connected=false;state.publicCampuses=[];featuredItems=[];featuredError='';featuredRequest++;
   state.publicCatalog={provinces:[],districts:[],tehsils:[]};
   setStatus('publicNotice',t('connectPreview'));populateFilters();renderPublic();return;
  }
@@ -195,6 +195,7 @@ async function loadPublic(){
  populateFilters();
  setStatus('publicNotice',messages.length?messages.join(' | '):t('loaded'),messages.length?'error':'ok');
  renderPublic();
+ if($('sbFeatured'))void loadFeatured();
 }
 function unique(list){return [...new Set(list.filter(Boolean))].sort((a,b)=>a.localeCompare(b));}
 function populateSelect(el,items,label){const old=el.value;el.innerHTML='<option value="">'+escapeHTML(label)+'</option>'+items.map(value=>'<option value="'+escapeHTML(value)+'">'+escapeHTML(value)+'</option>').join('');if(items.includes(old))el.value=old;}
@@ -227,6 +228,7 @@ function populateFilters(){
 }
 
 function renderPublic(){
+ renderFeatured();
  const cards=$('schoolCards');if(!cards)return;
  if(!validSetup()){
   $('searchCount').textContent='';
@@ -264,7 +266,7 @@ async function checkAdminAccess(){
 async function loadAdmin(){
  const [schools,campuses,areas,provinces,districts,tehsils]=await Promise.all([
   request('/rest/v1/schools?select=id,name,name_ur,website,school_type,logo_url&order=name.asc&limit=500',{authenticated:true}),
-  request('/rest/v1/campuses?select=id,school_id,area_id,tehsil_id,district_id,google_maps_url,campus_name,is_published,school_type&order=created_at.desc&limit=500',{authenticated:true}),
+  request('/rest/v1/campuses?select=id,school_id,area_id,tehsil_id,district_id,google_maps_url,campus_name,is_published,school_type,featured_rank,is_verified,is_partner&order=created_at.desc&limit=500',{authenticated:true}),
   request('/rest/v1/areas?select=id,name,cities(id,name,districts(id,name,provinces(id,name)))&limit=1000',{authenticated:true}),
   request('/rest/v1/provinces?select=id,name&order=name.asc&limit=1000',{authenticated:true}),
   request('/rest/v1/districts?select=id,name,province_id&order=name.asc&limit=1000',{authenticated:true}),
@@ -290,6 +292,7 @@ function renderAdmin(){
   const place=th?[th.name,district?.name,province?.name].filter(Boolean).join(' · '):district?[district.name,province?.name].filter(Boolean).join(' · '):legacy?[legacy.name,legacy.location].filter(Boolean).join(' · '):'Location not set';
   return '<div class="dataitem"><strong>'+escapeHTML(c.campus_name||'Main campus')+'</strong><p>'+escapeHTML(school?.name||'School')+' · '+escapeHTML(place)+'</p><p class="small">'+escapeHTML(t('schoolType'))+': '+escapeHTML(schoolTypeLabel(c.school_type))+'</p><span class="tag">'+(c.is_published?'Published':'Unpublished')+'</span><div class="actions"><button class="actionbtn '+(c.is_published?'warning':'')+'" type="button" data-action="toggle-campus" data-id="'+escapeHTML(c.id)+'">'+escapeHTML(c.is_published?t('unpublish'):t('publish'))+'</button> <button class="actionbtn" type="button" data-action="edit-campus-profile" data-id="'+escapeHTML(c.id)+'">'+escapeHTML(state.lang==='ur'?'تفصیلی پروفائل':'Edit profile')+'</button> <button class="actionbtn" type="button" data-action="manage-reviews" data-id="'+escapeHTML(c.id)+'">Manage reviews</button></div></div>';
  }).join(''):'<div class="secondary">No campuses yet.</div>';
+ addFeaturedAdminButtons();
 }
 function showModal(title,body){$('modalTitle').textContent=title;$('modalBody').innerHTML=body;$('modalOverlay').hidden=false;}
 function closeModal(){$('modalOverlay').hidden=true;$('modalBody').innerHTML='';}
@@ -586,6 +589,89 @@ async function manageCampusReviews(campus,filter='pending',offset=0){
  }catch(err){if(panel.isConnected)panel.textContent='Unable to load reviews: '+friendlyError(err);}
 }
 
+
+// Phase 2: featured schools; separate from ordinary school search.
+let featuredItems=[], featuredError='', featuredRequest=0;
+const sbText=(en,ur)=>state.lang==='ur'?ur:en;
+function sbHttps(raw){try{const u=new URL(String(raw||'').trim());return u.protocol==='https:'?u.href:'';}catch{return '';}}
+function sbShort(raw,max=125){const v=String(raw||'').replace(/\*\*/g,'').replace(/\s+/g,' ').trim();return v.length>max?v.slice(0,max-1)+'…':v;}
+async function loadFeatured(){
+ const generation=++featuredRequest;
+ try{
+  const raw=await request('/rest/v1/campuses?select=featured_rank,is_verified,is_partner,id,campus_name,school_id,is_published,school_type,google_maps_url,schools(name,name_ur,website,logo_url),districts(name,provinces(name)),tehsils(name,districts(name,provinces(name))),areas(name,cities(name,districts(name,provinces(name))))&is_published=eq.true&featured_rank=not.is.null&order=featured_rank.asc,id.asc&limit=24');
+  const items=await Promise.all(raw.map(async row=>{
+   const id=encodeURIComponent(row.id);
+   const [profile,reviews]=await Promise.allSettled([
+    request('/rest/v1/campus_profiles?select=curriculum,grades_offered,tuition_fee,gallery_urls&campus_id=eq.'+id+'&limit=1'),
+    request('/rest/v1/rpc/sb_featured_review_summary',{method:'POST',body:{p_campus_id:row.id}})
+   ]);
+   return {row,profile:profile.status==='fulfilled'?(profile.value?.[0]||{}):{},rating:reviews.status==='fulfilled'?(reviews.value?.[0]||null):null};
+  }));
+  if(generation!==featuredRequest)return;
+  featuredItems=items;featuredError='';renderFeatured();
+ }catch(e){if(generation!==featuredRequest)return;featuredItems=[];featuredError=friendlyError(e);renderFeatured();}
+}
+function renderFeatured(){
+ const section=$('sbFeatured'),track=$('sbFeaturedTrack');if(!section||!track)return;
+ section.hidden=!featuredItems.length&&!featuredError;
+ $('sbFeaturedStatus').textContent=featuredError?sbText('Featured schools are temporarily unavailable.','نمایاں اسکول فی الحال دستیاب نہیں ہیں۔'):'';
+ track.innerHTML=featuredItems.map(({row,profile,rating})=>{
+  const x=normalizeCampus(row),name=x.school||x.englishName||x.campus,place=[x.tehsil||x.legacyArea||x.legacyCity,x.district,x.province,'Pakistan'].filter(Boolean).join(' · ');
+  const photo=String(profile.gallery_urls||'').split(/\r?\n/).map(sbHttps).find(Boolean),logo=sbHttps(x.logo_url);
+  const rows=readFeePlan(profile.tuition_fee).rows;
+  const periods=['monthly','annual','term'];
+  const fees=periods.map(period=>{
+   const values=rows.filter(r=>r.period===period).map(r=>r.discounted!==''&&r.discounted!=null?r.discounted:r.original).filter(v=>v!==''&&v!=null&&Number.isFinite(Number(v))&&Number(v)>=0).map(Number);
+   if(!values.length)return '';
+   const periodLabel={monthly:sbText('per month','ماہانہ'),annual:sbText('per year','سالانہ'),term:sbText('per term','فی ٹرم')}[period];
+   return sbText('From ','کم از کم ')+'PKR '+Math.min(...values).toLocaleString('en-PK')+' / '+periodLabel;
+  }).filter(Boolean);
+  const tags=[row.is_verified===true?sbText('Verified','تصدیق شدہ'):'',row.is_partner===true?sbText('Partner school','شراکت دار اسکول'):'',x.school_type?schoolTypeLabel(x.school_type):''].filter(Boolean);
+  const detail='profile.html?campus='+encodeURIComponent(x.id)+'&lang='+encodeURIComponent(state.lang);
+  const contact='https://wa.me/923450977866?text='+encodeURIComponent('Hello SchoolsBridge.ai, I would like information about '+name+' — '+x.campus+'.');
+  const reviewCount=Number(rating?.review_count||0),average=Number(rating?.average_rating);
+  const ratingText=reviewCount>0&&Number.isFinite(average)?'★ '+average.toFixed(1)+' / 5 · '+reviewCount+' '+sbText('reviews','جائزے'):rating?sbText('No approved reviews yet','ابھی کوئی منظور شدہ جائزہ نہیں'):sbText('Ratings unavailable','درجہ بندی دستیاب نہیں');
+  return '<article class="sb-featured-card"><div class="sb-featured-photo"><span>'+escapeHTML(sbText('Campus photo','کیمپس کی تصویر'))+'</span>'+(photo?'<img loading="lazy" alt="" src="'+escapeHTML(photo)+'">':'')+'</div><div class="sb-featured-info"><div class="sb-featured-name">'+(logo?'<img loading="lazy" alt="" src="'+escapeHTML(logo)+'">':'')+'<h3>'+escapeHTML(name)+'</h3></div>'+(x.campus&&x.campus!==name?'<p>'+escapeHTML(x.campus)+'</p>':'')+'<p>📍 '+escapeHTML(place)+'</p><div class="sb-featured-tags">'+tags.map(tg=>'<span class="tag">'+escapeHTML(tg)+'</span>').join('')+'</div><p>'+escapeHTML(sbText('Curriculum: ','نصاب: ')+ (sbShort(profile.curriculum)||sbText('Not listed','درج نہیں')))+'</p><p>'+escapeHTML(sbText('Grades: ','جماعتیں: ')+(sbShort(profile.grades_offered)||sbText('Not listed','درج نہیں')))+'</p><p style="color:#966000;font-weight:700">'+escapeHTML(ratingText)+'</p><div class="sb-featured-fee"><p><strong>'+escapeHTML(sbText('Tuition fees','تعلیمی فیس'))+'</strong></p>'+ (fees.length?fees.map(f=>'<p>'+escapeHTML(f)+'</p>').join(''):'<p>'+escapeHTML(sbText('Contact for fees','فیس کے لیے رابطہ کریں'))+'</p>')+'</div><div class="sb-featured-actions"><a class="maplink" href="'+detail+'">'+escapeHTML(sbText('View school','اسکول دیکھیں'))+'</a><a class="actionbtn" href="'+escapeHTML(contact)+'" target="_blank" rel="noopener noreferrer">WhatsApp</a></div></div></article>';
+ }).join('');
+ track.querySelectorAll('img').forEach(img=>img.addEventListener('error',()=>img.remove(),{once:true}));
+ const prev=$('sbFeaturedPrev'),next=$('sbFeaturedNext');
+ prev.disabled=next.disabled=featuredItems.length<=1;
+ const slide=direction=>track.scrollBy({left:direction*(state.lang==='ur'?-1:1)*((track.firstElementChild?.getBoundingClientRect().width||280)+18),behavior:'smooth'});
+ prev.onclick=()=>slide(-1);next.onclick=()=>slide(1);
+ prev.setAttribute('aria-label',sbText('Previous featured schools','پچھلے نمایاں اسکول'));
+ next.setAttribute('aria-label',sbText('Next featured schools','اگلے نمایاں اسکول'));
+}
+function addFeaturedAdminButtons(){
+ $('campusManagement').querySelectorAll('[data-action="edit-campus-profile"]').forEach(b=>{
+  const c=state.campuses.find(x=>x.id===b.dataset.id);if(!c)return;
+  const btn=document.createElement('button');btn.type='button';btn.className='actionbtn';btn.dataset.action='featured-settings';btn.dataset.id=c.id;
+  btn.textContent=sbText('Featured settings','نمایاں ترتیبات')+(c.featured_rank!=null?' ★ '+c.featured_rank:'');
+  b.parentElement.append(btn);
+ });
+}
+function featuredSettings(c){
+ if(!state.isAdmin||!state.userToken)return;
+ showModal(sbText('Featured settings — ','نمایاں ترتیبات — ')+c.campus_name,`<form id="sbFeatureForm" class="formgrid">
+ <p class="full secondary">${escapeHTML(sbText('Choose a display order (1 appears first). Only published campuses are displayed. Mark verification and partnership only when confirmed.','نمائش کی ترتیب منتخب کریں۔ صرف شائع شدہ کیمپس دکھائے جائیں گے۔ تصدیق اور شراکت داری صرف مستند معلومات پر منتخب کریں۔'))}</p>
+ <label class="full" style="display:flex;flex-direction:row;align-items:center"><input type="checkbox" name="featured" style="width:22px;height:22px" ${c.featured_rank!=null?'checked':''}>${escapeHTML(sbText('Feature on homepage','ہوم پیج پر نمایاں کریں'))}</label>
+ <label class="full">${escapeHTML(sbText('Display order (1–999)','نمائش کی ترتیب'))}<input type="number" name="rank" min="1" max="999" step="1" required value="${c.featured_rank??1}"></label>
+ <label class="full" style="display:flex;flex-direction:row;align-items:center"><input type="checkbox" name="verified" style="width:22px;height:22px" ${c.is_verified?'checked':''}>${escapeHTML(sbText('Verified school','تصدیق شدہ اسکول'))}</label>
+ <label class="full" style="display:flex;flex-direction:row;align-items:center"><input type="checkbox" name="partner" style="width:22px;height:22px" ${c.is_partner?'checked':''}>${escapeHTML(sbText('Confirmed partner school','تصدیق شدہ شراکت دار اسکول'))}</label>
+ <div class="full formrow"><button class="primary" type="submit">${escapeHTML(t('save'))}</button><button id="sbFeatureCancel" type="button">${escapeHTML(t('cancel'))}</button></div><p class="full status" id="sbFeatureMessage"></p></form>`);
+ $('sbFeatureCancel').onclick=closeModal;
+ const form=$('sbFeatureForm');
+ form.onsubmit=async e=>{
+  e.preventDefault();const fd=new FormData(form),rank=Number(fd.get('rank')),enabled=fd.has('featured');
+  if(enabled&&(!Number.isInteger(rank)||rank<1||rank>999))return;
+  const submit=form.querySelector('button[type=submit]');submit.disabled=true;
+  try{
+   const updated=await request('/rest/v1/campuses?id=eq.'+encodeURIComponent(c.id),{method:'PATCH',body:{featured_rank:enabled?rank:null,is_verified:fd.has('verified'),is_partner:fd.has('partner')},authenticated:true,prefer:'return=representation'});
+   if(!Array.isArray(updated)||updated.length!==1)throw Error('No campus updated. Check administrator permissions.');
+   if($('sbFeatureForm')===form)closeModal();await loadAdmin();setStatus('adminMessage',sbText('Featured settings saved.','نمایاں ترتیبات محفوظ ہوگئیں۔'),'ok');
+  }catch(err){if($('sbFeatureForm')===form)setStatus('sbFeatureMessage',friendlyError(err),'error');else setStatus('adminMessage',friendlyError(err),'error');}finally{submit.disabled=false;}
+ };
+}
+
 // UI events
 $('homeLink').onclick=()=>switchView('directory');$('navDirectory').onclick=()=>switchView('directory');$('navAdmin').onclick=()=>switchView('admin');$('languageButton').onclick=()=>{state.lang=state.lang==='en'?'ur':'en';updateLabels();populateFilters()};
 $('nameFilter').oninput=renderPublic;
@@ -600,7 +686,7 @@ $('loginForm').onsubmit=async(event)=>{event.preventDefault();const email=$('log
 $('adminSignOut').onclick=signOut;$('blockedSignout').onclick=signOut;$('retryAdmin').onclick=checkAdminAccess;
 $('addSchoolButton').onclick=()=>schoolForm(null);$('addCampusButton').onclick=campusForm;
 $('schoolManagement').onclick=event=>{const button=event.target.closest('button[data-action]');if(button?.dataset.action==='edit-school'){const school=state.schools.find(s=>s.id===button.dataset.id);if(school)schoolForm(school)}};
-$('campusManagement').onclick=event=>{const button=event.target.closest('button[data-action]');if(!button)return;if(button.dataset.action==='manage-reviews'){const campus=state.campuses.find(c=>c.id===button.dataset.id);if(campus)manageCampusReviews(campus);}else if(button.dataset.action==='toggle-campus')toggleCampus(button.dataset.id);else if(button.dataset.action==='edit-campus-profile'){const campus=state.campuses.find(c=>c.id===button.dataset.id);if(campus)campusProfileForm(campus);}};
+$('campusManagement').onclick=event=>{const button=event.target.closest('button[data-action]');if(!button)return;if(button.dataset.action==='featured-settings'){const campus=state.campuses.find(c=>c.id===button.dataset.id);if(campus)featuredSettings(campus);return;}if(button.dataset.action==='manage-reviews'){const campus=state.campuses.find(c=>c.id===button.dataset.id);if(campus)manageCampusReviews(campus);}else if(button.dataset.action==='toggle-campus')toggleCampus(button.dataset.id);else if(button.dataset.action==='edit-campus-profile'){const campus=state.campuses.find(c=>c.id===button.dataset.id);if(campus)campusProfileForm(campus);}};
 $('closeModal').onclick=closeModal;$('modalOverlay').onclick=event=>{if(event.target===$('modalOverlay'))closeModal()};document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modalOverlay').hidden)closeModal()});
 
 initializeEnhancements();state.config=currentConfig();updateLabels();$('setupUrl').value=state.config.supabaseUrl||'https://xmzrevedabfoehqrfi.supabase.co';$('setupKey').value=state.config.publishableKey||'';if(IS_ADMIN_PAGE){switchView('admin');}else{loadPublic();}
