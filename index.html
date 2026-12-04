@@ -131,9 +131,25 @@ header .topbar nav button:hover,header .top .btn:hover,header .top .lang:hover{b
 
 .hero{background:radial-gradient(circle at 85% 20%,#0a9b8a77 0%,transparent 46%),linear-gradient(112deg,#004773 0%,#075b73 55%,#087f72 100%)}.hero h1 strong,.hero .eyebrow{color:#ffcf70}.hero:after{background:#5dffd615}
 </style>
+<style>
+/* Phase 1: accessible bilingual navigation and resource sections */
+header{position:sticky;top:0;z-index:12}
+header .topbar{flex-wrap:nowrap}
+header .topbar nav{justify-content:flex-end;gap:6px;flex-wrap:wrap}
+header .topbar nav .sb-resource-link{color:#fff;text-decoration:none;font-size:14px;font-weight:700;padding:10px 8px;border-radius:9px;white-space:nowrap}
+header .topbar nav .sb-resource-link:hover,header .topbar nav .sb-resource-link:focus-visible{background:#ffffff26;outline:2px solid #ffcb61;outline-offset:1px}
+.sb-resources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:44px 0}
+.sb-resource{background:#fff;border:1px solid #d9e9ed;border-radius:18px;padding:26px;scroll-margin-top:150px}
+.sb-resource h2{margin:0 0 12px;color:#004773;font-size:24px}
+.sb-resource h2:after{content:"";display:block;width:44px;height:3px;background:#ffb21c;margin-top:9px}
+.sb-resource p{color:#425e70;line-height:1.7;margin:0}
+#schoolResults{scroll-margin-top:150px}
+@media(max-width:1100px){header .topbar{flex-wrap:wrap}header .topbar nav{justify-content:flex-start;width:100%}}
+@media(max-width:650px){header .topbar nav{flex-wrap:nowrap;overflow-x:auto;padding:3px 2px 8px;justify-content:flex-start}header .topbar nav>*{flex:none}header .topbar nav .sb-resource-link{font-size:13px} .sb-resources{grid-template-columns:1fr}.sb-resource{padding:20px;scroll-margin-top:145px}}
+</style>
 </head>
 <body>
- <header><div class="topbar"><a class="brand" href="#" id="homeLink" aria-label="SchoolsBridge.ai home"><span class="brand-icon"><img src="schoolsbridge-mark.png" alt="" width="46" height="46"></span><span class="brand-light">Schools<span class="brand-bridge">Bridge</span><span class="brand-dot">.ai</span></span></a><nav aria-label="Main navigation"><button id="navDirectory" class="active" type="button" data-i18n="directory">Find Schools</button><button id="navAdmin" type="button" hidden aria-hidden="true" tabindex="-1" data-i18n="admin">Super Admin</button><button id="languageButton" type="button" aria-label="Switch language">اردو</button></nav></div></header>
+ <header><div class="topbar"><a class="brand" href="#" id="homeLink" aria-label="SchoolsBridge.ai home"><span class="brand-icon"><img src="schoolsbridge-mark.png" alt="" width="46" height="46"></span><span class="brand-light">Schools<span class="brand-bridge">Bridge</span><span class="brand-dot">.ai</span></span></a><nav aria-label="Main navigation"><button id="navDirectory" class="active" type="button" data-i18n="directory">Find Schools</button><a class="sb-resource-link" href="#sb-guides"><span class="home-en">Guides</span><span class="home-ur">رہنما اصول</span></a><a class="sb-resource-link" href="#sb-blog"><span class="home-en">Blog</span><span class="home-ur">بلاگ</span></a><a class="sb-resource-link" href="#sb-about"><span class="home-en">About Us</span><span class="home-ur">ہمارے بارے میں</span></a><a class="sb-resource-link" href="#sb-calendar"><span class="home-en">School Calendar</span><span class="home-ur">اسکول کیلنڈر</span></a><a class="sb-resource-link" href="#sb-careers"><span class="home-en">Careers</span><span class="home-ur">ملازمتیں</span></a><button id="navAdmin" type="button" hidden aria-hidden="true" tabindex="-1" data-i18n="admin">Super Admin</button><button id="languageButton" type="button" aria-label="Switch language">اردو</button></nav></div></header>
  <main>
   <section id="directoryView">
    <section class="hero" aria-labelledby="mainHeading">
@@ -158,6 +174,7 @@ header .topbar nav button:hover,header .top .btn:hover,header .top .lang:hover{b
     <div class="value-card"><span class="value-icon" aria-hidden="true">⌂</span><h3><span class="home-en">Explore campuses</span><span class="home-ur">کیمپس کی معلومات دیکھیں</span></h3><p><span class="home-en">See published campus profiles and location information before making your choice.</span><span class="home-ur">شائع شدہ کیمپس کی معلومات اور مقام دیکھ کر بہتر فیصلہ کریں۔</span></p></div>
     <div class="value-card"><span class="value-icon" aria-hidden="true">♡</span><h3><span class="home-en">Ask for guidance</span><span class="home-ur">رہنمائی حاصل کریں</span></h3><p><span class="home-en">Have a question? Contact SchoolsBridge.ai on WhatsApp about schools in Pakistan.</span><span class="home-ur">کسی اسکول کے بارے میں سوال ہو تو SchoolsBridge.ai سے واٹس ایپ پر رابطہ کریں۔</span></p></div>
    </section>
+<section class="sb-resources" aria-label="School resources"><article id="sb-guides" class="sb-resource"><h2><span class="home-en">School selection guide</span><span class="home-ur">اسکول کے انتخاب کی رہنمائی</span></h2><p><span class="home-en">Compare curriculum, fees, travel distance and facilities. Visit shortlisted schools and confirm admission requirements directly.</span><span class="home-ur">نصاب، فیس، فاصلے اور سہولیات کا موازنہ کریں۔ منتخب اسکولوں کا دورہ کریں اور داخلے کی شرائط کی تصدیق کریں۔</span></p></article><article id="sb-blog" class="sb-resource"><h2><span class="home-en">Education articles</span><span class="home-ur">تعلیمی مضامین</span></h2><p><span class="home-en">How to prepare for a school visit: write down questions about class size, teaching methods, safety, fees and student support.</span><span class="home-ur">اسکول کے دورے سے پہلے کلاس کے حجم، تدریس، حفاظت، فیس اور طلبہ کی مدد سے متعلق سوالات تیار کریں۔</span></p></article><article id="sb-about" class="sb-resource"><h2><span class="home-en">About SchoolsBridge.ai</span><span class="home-ur">SchoolsBridge.ai کے بارے میں</span></h2><p><span class="home-en">A free private school directory for Pakistan, helping families explore published campus profiles in English and Urdu.</span><span class="home-ur">پاکستان کے نجی اسکولوں کی مفت ڈائریکٹری، جہاں خاندان انگریزی اور اردو میں کیمپس کی معلومات دیکھ سکتے ہیں۔</span></p></article><article id="sb-calendar" class="sb-resource"><h2><span class="home-en">School calendar</span><span class="home-ur">اسکول کیلنڈر</span></h2><p><span class="home-en">No confirmed calendar entries are published yet. Check with your school for term dates, holidays and examination schedules.</span><span class="home-ur">ابھی کوئی تصدیق شدہ تاریخ شائع نہیں ہوئی۔ تعطیلات، امتحانات اور تعلیمی مدت کی تاریخیں اپنے اسکول سے معلوم کریں۔</span></p></article><article id="sb-careers" class="sb-resource"><h2><span class="home-en">Careers at SchoolsBridge.ai</span><span class="home-ur">SchoolsBridge.ai میں ملازمتیں</span></h2><p><span class="home-en">No vacancies are currently listed on this page.</span><span class="home-ur">اس صفحے پر فی الحال کوئی آسامی درج نہیں ہے۔</span></p></article></section>
   </section>
   <section id="adminView" hidden><p class="eyebrow" data-i18n="adminArea">SCHOOL MANAGEMENT</p><div class="headline"><div><h1 data-i18n="adminDashboard">Super Admin dashboard</h1><p class="secondary" data-i18n="adminIntro">Manage private schools and campuses with your authorized account.</p></div><button id="adminSignOut" type="button" hidden data-i18n="signOut">Sign out</button></div>
    <section id="setupPanel" class="panel"><h2 data-i18n="connectTitle">Connect to your Supabase project</h2><p class="secondary" data-i18n="connectExpl">Enter your project URL and its public publishable key. Never enter secret or service-role keys here.</p><form id="configForm"><label>Supabase project URL<input type="url" id="setupUrl" required placeholder="https://project.supabase.co" /></label><label>Public publishable key<input type="text" id="setupKey" required autocomplete="off" placeholder="sb_publishable_..." /></label><button type="submit" class="primary" data-i18n="connect">Connect</button></form><p class="status" id="configMessage"></p></section>
@@ -175,5 +192,13 @@ header .topbar nav button:hover,header .top .btn:hover,header .top .lang:hover{b
    if(button)button.addEventListener('click',function(){document.getElementById('schoolResults').scrollIntoView({behavior:'smooth',block:'start'});});
  });
  </script>
+<script>
+document.addEventListener('DOMContentLoaded',function(){
+ const nav=document.querySelector('header nav');
+ nav.addEventListener('click',function(e){
+ if(e.target.closest('#navDirectory')) requestAnimationFrame(function(){document.getElementById('schoolResults').scrollIntoView({block:'start'});});
+ });
+});
+</script>
 </body>
 </html>
