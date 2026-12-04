@@ -67,7 +67,7 @@ function localRead(){try {return JSON.parse(localStorage.getItem('schoolshub_con
 function localWrite(obj){try {localStorage.setItem('schoolshub_connection',JSON.stringify(obj));return true} catch{return false}}
 function currentConfig(){const bundled=window.SCHOOLSHUB_CONFIG||{};const saved=localRead();return {supabaseUrl:saved.supabaseUrl||bundled.supabaseUrl||'',publishableKey:saved.publishableKey||bundled.publishableKey||''}}
 function validSetup(){return /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(state.config.supabaseUrl||'') && /^sb_publishable_[a-zA-Z0-9_-]+$/.test(state.config.publishableKey||'')}
-function updateLabels(){document.documentElement.lang=state.lang;document.documentElement.dir=state.lang==='ur'?'rtl':'ltr';document.body.classList.toggle('rtl',state.lang==='ur');document.querySelectorAll('[data-i18n]').forEach(el=>{const value=el.getAttribute('data-i18n');if(dictionary[state.lang][value])el.textContent=t(value)});document.querySelectorAll('[data-ph]').forEach(el=>el.placeholder=t(el.dataset.ph));populateSchoolTypeFilter();$('languageButton').textContent=state.lang==='en'?'اردو':'English';renderPublic();if(state.isAdmin)renderAdmin();}
+function updateLabels(){document.documentElement.lang=state.lang;document.documentElement.dir=state.lang==='ur'?'rtl':'ltr';document.body.classList.toggle('rtl',state.lang==='ur');document.querySelectorAll('[data-i18n]').forEach(el=>{const value=el.getAttribute('data-i18n');if(dictionary[state.lang][value])el.textContent=t(value)});document.querySelectorAll('[data-ph]').forEach(el=>el.placeholder=t(el.dataset.ph));populateSchoolTypeFilter();sbSearchOptions();$('languageButton').textContent=state.lang==='en'?'اردو':'English';renderPublic();if(state.isAdmin)renderAdmin();}
 function switchView(view){if(view==='admin'&&!IS_ADMIN_PAGE){window.location.assign('admin.html');return;}if(view==='directory'&&IS_ADMIN_PAGE){window.location.assign('./');return;}state.view=view;$('directoryView').hidden=view!=='directory';$('adminView').hidden=view!=='admin';$('navDirectory').classList.toggle('active',view==='directory');$('navAdmin').classList.toggle('active',view==='admin');if($('schoolsbridgeWhatsapp'))$('schoolsbridgeWhatsapp').hidden=view!=='directory';window.scrollTo(0,0);if(view==='admin')showAdminState();}
 async function request(path,{method='GET',body,authenticated=false,prefer}={}){
  if(!validSetup())throw Error('Project URL or publishable key missing.');
@@ -196,6 +196,7 @@ async function loadPublic(){
  setStatus('publicNotice',messages.length?messages.join(' | '):t('loaded'),messages.length?'error':'ok');
  renderPublic();
  if($('sbFeatured'))void loadFeatured();
+ void sbLoadSearchProfiles();
 }
 function unique(list){return [...new Set(list.filter(Boolean))].sort((a,b)=>a.localeCompare(b));}
 function populateSelect(el,items,label){const old=el.value;el.innerHTML='<option value="">'+escapeHTML(label)+'</option>'+items.map(value=>'<option value="'+escapeHTML(value)+'">'+escapeHTML(value)+'</option>').join('');if(items.includes(old))el.value=old;}
@@ -236,7 +237,7 @@ function renderPublic(){
   return;
  }
  const q=$('nameFilter').value.trim().toLocaleLowerCase(),p=$('provinceFilter').value,d=$('districtFilter').value,th=$('tehsilFilter').value,st=$('schoolTypeFilter')?.value||'';
- const matched=state.publicCampuses.filter(x=>(!q||[x.school,x.englishName,x.urduName,x.campus].some(v=>asString(v).toLocaleLowerCase().includes(q)))&&(!p||x.province===p)&&(!d||x.district===d)&&(!th||x.tehsil===th)&&(!st||x.school_type===st));
+ const matched=sbAdvancedResults(state.publicCampuses.filter(x=>(!q||[x.school,x.englishName,x.urduName,x.campus].some(v=>asString(v).toLocaleLowerCase().includes(q)))&&(!p||x.province===p)&&(!d||x.district===d)&&(!th||x.tehsil===th)&&(!st||x.school_type===st)));
  $('searchCount').textContent=matched.length+' '+t('count');
  cards.innerHTML=matched.length?matched.map(x=>{
   const place=[x.tehsil||x.legacyArea||x.legacyCity,x.district,x.province,'Pakistan'].filter(Boolean).join(' · ');
@@ -672,6 +673,79 @@ function featuredSettings(c){
  };
 }
 
+
+// Phase 3A: public advanced search. Existing school profiles remain unchanged.
+const sbAdvancedIds=['sbCurriculum','sbGrade','sbFacility','sbMinFee','sbMaxFee','sbSort'];
+let sbSearchProfiles=new Map(),sbSearchRatings=new Map(),sbSearchGeneration=0;
+let sbSearchReady=false,sbSearchFailed=false,sbRatingsLoading=false;
+function sbSearchOptions(){
+ const el=$('sbSort');if(!el)return;const old=el.value;
+ const opts=[['','Default order','اصل ترتیب'],['name','Name A–Z','نام کے مطابق'],['feeAsc','Monthly fee: low to high','ماہانہ فیس: کم سے زیادہ'],['feeDesc','Monthly fee: high to low','ماہانہ فیس: زیادہ سے کم'],['rating','Highest parent rating','والدین کی بہترین درجہ بندی']];
+ el.innerHTML=opts.map(([v,en,ur])=>'<option value="'+v+'">'+escapeHTML(sbText(en,ur))+'</option>').join('');el.value=old;
+}
+function sbFeeValues(profile){
+ return readFeePlan(profile?.tuition_fee).rows.filter(r=>r&&r.period==='monthly').map(r=>r.discounted!==''&&r.discounted!=null?r.discounted:r.original).filter(v=>v!==''&&v!=null&&Number.isFinite(Number(v))&&Number(v)>=0).map(Number);
+}
+function sbAdvancedResults(items){
+ if(!$('sbAdvanced'))return items;
+ const val=id=>$(id).value.trim(),norm=x=>String(x??'').normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
+ const curr=norm(val('sbCurriculum')),grade=norm(val('sbGrade')),facility=norm(val('sbFacility')),lo=val('sbMinFee'),hi=val('sbMaxFee'),sort=val('sbSort');
+ const active=!!(curr||grade||facility||lo||hi||sort.startsWith('fee'));
+ const status=$('sbAdvancedStatus');
+ if((lo&&(!Number.isFinite(+lo)||+lo<0))||(hi&&(!Number.isFinite(+hi)||+hi<0))||(lo&&hi&&+lo>+hi)){status.textContent=sbText('Enter a valid fee range.','درست فیس کی حد درج کریں۔');return [];}
+ if(active&&!sbSearchReady){status.textContent=sbText('Loading profile details…','پروفائل کی معلومات لوڈ ہو رہی ہیں…');return [];}
+ status.textContent=active&&sbSearchFailed?sbText('Some profile details could not be loaded; results may be incomplete.','کچھ پروفائل دستیاب نہیں؛ نتائج نامکمل ہو سکتے ہیں۔'):'';
+ if(sort==='rating'&&sbRatingsLoading)status.textContent=sbText('Loading approved parent ratings…','منظور شدہ درجہ بندی لوڈ ہو رہی ہے…');
+ const matches=(text,q)=>!q||norm(text).includes(q);
+ const result=items.filter(x=>{
+  const p=sbSearchProfiles.get(x.id);
+  if(!matches(p?.curriculum,curr)||!matches(p?.grades_offered,grade)||!matches(p?.facilities,facility))return false;
+  return !(lo||hi)||sbFeeValues(p).some(f=>(!lo||f>=+lo)&&(!hi||f<=+hi));
+ });
+ const fee=x=>{const values=sbFeeValues(sbSearchProfiles.get(x.id)).filter(f=>(!lo||f>=+lo)&&(!hi||f<=+hi));return values.length?Math.min(...values):null;};
+ const rating=x=>{const r=sbSearchRatings.get(x.id);return Number(r?.review_count)>0&&Number.isFinite(Number(r?.average_rating))?Number(r.average_rating):null;};
+ const compare=(a,b,desc)=>a==null?(b==null?0:1):b==null?-1:desc?b-a:a-b;
+ if(sort==='name')result.sort((a,b)=>String(a.school||a.campus).localeCompare(String(b.school||b.campus)));
+ if(sort.startsWith('fee'))result.sort((a,b)=>compare(fee(a),fee(b),sort==='feeDesc'));
+ if(sort==='rating')result.sort((a,b)=>compare(rating(a),rating(b),true));
+ return result;
+}
+async function sbLoadSearchProfiles(){
+ if(!$('sbAdvanced'))return;
+ const gen=++sbSearchGeneration;sbSearchProfiles=new Map();sbSearchRatings=new Map();sbSearchReady=false;sbSearchFailed=false;sbRatingsLoading=false;
+ const ids=state.publicCampuses.map(x=>x.id);
+ for(let i=0;i<ids.length;i+=50){
+  try{
+   const rows=await request('/rest/v1/campus_profiles?select=campus_id,curriculum,grades_offered,facilities,tuition_fee&campus_id=in.('+ids.slice(i,i+50).map(encodeURIComponent).join(',')+')&limit=50');
+   if(gen!==sbSearchGeneration)return;
+   for(const row of rows)sbSearchProfiles.set(row.campus_id,row);
+  }catch{if(gen!==sbSearchGeneration)return;sbSearchFailed=true;}
+ }
+ if(gen!==sbSearchGeneration)return;sbSearchReady=true;renderPublic();
+ if($('sbSort').value==='rating')void sbLoadRatings();
+}
+async function sbLoadRatings(){
+ if(!$('sbAdvanced')||sbRatingsLoading)return;
+ const gen=sbSearchGeneration;sbRatingsLoading=true;renderPublic();
+ const ids=state.publicCampuses.map(x=>x.id).filter(id=>!sbSearchRatings.has(id));
+ let failed=false;
+ for(let i=0;i<ids.length;i+=8){
+  const batch=ids.slice(i,i+8);
+  const rows=await Promise.allSettled(batch.map(id=>request('/rest/v1/rpc/sb_featured_review_summary',{method:'POST',body:{p_campus_id:id}})));
+  if(gen!==sbSearchGeneration)return;
+  rows.forEach((r,j)=>{if(r.status==='fulfilled')sbSearchRatings.set(batch[j],r.value?.[0]||null);else failed=true;});
+ }
+ if(gen!==sbSearchGeneration)return;sbRatingsLoading=false;renderPublic();
+ if(failed&&$('sbSort').value==='rating')$('sbAdvancedStatus').textContent=sbText('Some ratings could not be loaded.','کچھ درجہ بندی دستیاب نہیں۔');
+}
+function sbInitAdvanced(){
+ if(!$('sbAdvanced'))return;
+ sbSearchOptions();
+ $('sbApply').onclick=()=>{if($('sbSort').value==='rating')void sbLoadRatings();renderPublic();$('schoolResults').scrollIntoView({behavior:'smooth'});};
+ $('sbSort').onchange=()=>{if($('sbSort').value==='rating')void sbLoadRatings();renderPublic();};
+ for(const id of sbAdvancedIds.slice(0,-1))$(id).onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('sbApply').click();}};
+}
+
 // UI events
 $('homeLink').onclick=()=>switchView('directory');$('navDirectory').onclick=()=>switchView('directory');$('navAdmin').onclick=()=>switchView('admin');$('languageButton').onclick=()=>{state.lang=state.lang==='en'?'ur':'en';updateLabels();populateFilters()};
 $('nameFilter').oninput=renderPublic;
@@ -679,7 +753,7 @@ $('provinceFilter').onchange=()=>{$('districtFilter').value='';$('tehsilFilter')
 $('districtFilter').onchange=()=>{$('tehsilFilter').value='';populateFilters();renderPublic()};
 $('tehsilFilter').onchange=renderPublic;
 if($('schoolTypeFilter'))$('schoolTypeFilter').onchange=renderPublic;
-$('clearFilters').onclick=()=>{$('nameFilter').value='';$('provinceFilter').value='';$('districtFilter').value='';$('tehsilFilter').value='';if($('schoolTypeFilter'))$('schoolTypeFilter').value='';populateFilters();renderPublic()};
+$('clearFilters').onclick=()=>{for(const id of sbAdvancedIds)if($(id))$(id).value='';$('nameFilter').value='';$('provinceFilter').value='';$('districtFilter').value='';$('tehsilFilter').value='';if($('schoolTypeFilter'))$('schoolTypeFilter').value='';populateFilters();renderPublic()};
 $('configForm').onsubmit=async (event)=>{event.preventDefault();state.config={supabaseUrl:$('setupUrl').value.trim().replace(/\/$/,''),publishableKey:$('setupKey').value.trim()};if(!validSetup()){setStatus('configMessage','Enter a valid https://project.supabase.co URL and an sb_publishable_ key.','error');return;}localWrite(state.config);setStatus('configMessage',t('setupSaved'),'ok');await loadPublic();$('setupPanel').hidden=true;$('loginPanel').hidden=false;};
 $('changeConnection').onclick=()=>{$('setupPanel').hidden=false;$('loginPanel').hidden=true;$('setupUrl').value=state.config.supabaseUrl;$('setupKey').value=state.config.publishableKey};
 $('loginForm').onsubmit=async(event)=>{event.preventDefault();const email=$('loginEmail').value.trim(),password=$('loginPassword').value;if(!email||!password){setStatus('loginMessage',t('passwordError'),'error');return;}const button=$('loginButton');button.disabled=true;try{await signIn(email,password);$('loginPassword').value='';}catch(error){setStatus('loginMessage','Sign-in failed: '+friendlyError(error),'error');state.userToken=null;state.isAdmin=false;$('loginPanel').hidden=false;}finally{button.disabled=false}};
@@ -689,4 +763,4 @@ $('schoolManagement').onclick=event=>{const button=event.target.closest('button[
 $('campusManagement').onclick=event=>{const button=event.target.closest('button[data-action]');if(!button)return;if(button.dataset.action==='featured-settings'){const campus=state.campuses.find(c=>c.id===button.dataset.id);if(campus)featuredSettings(campus);return;}if(button.dataset.action==='manage-reviews'){const campus=state.campuses.find(c=>c.id===button.dataset.id);if(campus)manageCampusReviews(campus);}else if(button.dataset.action==='toggle-campus')toggleCampus(button.dataset.id);else if(button.dataset.action==='edit-campus-profile'){const campus=state.campuses.find(c=>c.id===button.dataset.id);if(campus)campusProfileForm(campus);}};
 $('closeModal').onclick=closeModal;$('modalOverlay').onclick=event=>{if(event.target===$('modalOverlay'))closeModal()};document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modalOverlay').hidden)closeModal()});
 
-initializeEnhancements();state.config=currentConfig();updateLabels();$('setupUrl').value=state.config.supabaseUrl||'https://xmzrevedabfoehqrfi.supabase.co';$('setupKey').value=state.config.publishableKey||'';if(IS_ADMIN_PAGE){switchView('admin');}else{loadPublic();}
+initializeEnhancements();sbInitAdvanced();state.config=currentConfig();updateLabels();$('setupUrl').value=state.config.supabaseUrl||'https://xmzrevedabfoehqrfi.supabase.co';$('setupKey').value=state.config.publishableKey||'';if(IS_ADMIN_PAGE){switchView('admin');}else{loadPublic();}
