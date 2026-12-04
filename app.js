@@ -197,6 +197,7 @@ async function loadPublic(){
  renderPublic();
  if($('sbFeatured'))void loadFeatured();
  void sbLoadSearchProfiles();
+  void sbLoadGeo();
 }
 function unique(list){return [...new Set(list.filter(Boolean))].sort((a,b)=>a.localeCompare(b));}
 function populateSelect(el,items,label){const old=el.value;el.innerHTML='<option value="">'+escapeHTML(label)+'</option>'+items.map(value=>'<option value="'+escapeHTML(value)+'">'+escapeHTML(value)+'</option>').join('');if(items.includes(old))el.value=old;}
@@ -237,7 +238,7 @@ function renderPublic(){
   return;
  }
  const q=$('nameFilter').value.trim().toLocaleLowerCase(),p=$('provinceFilter').value,d=$('districtFilter').value,th=$('tehsilFilter').value,st=$('schoolTypeFilter')?.value||'';
- const matched=sbAdvancedResults(state.publicCampuses.filter(x=>(!q||[x.school,x.englishName,x.urduName,x.campus].some(v=>asString(v).toLocaleLowerCase().includes(q)))&&(!p||x.province===p)&&(!d||x.district===d)&&(!th||x.tehsil===th)&&(!st||x.school_type===st)));
+ const matched=sbGeoResults(sbAdvancedResults(state.publicCampuses.filter(x=>(!q||[x.school,x.englishName,x.urduName,x.campus].some(v=>asString(v).toLocaleLowerCase().includes(q)))&&(!p||x.province===p)&&(!d||x.district===d)&&(!th||x.tehsil===th)&&(!st||x.school_type===st))));
  $('searchCount').textContent=matched.length+' '+t('count');
  cards.innerHTML=matched.length?matched.map(x=>{
   const place=[x.tehsil||x.legacyArea||x.legacyCity,x.district,x.province,'Pakistan'].filter(Boolean).join(' · ');
@@ -245,8 +246,9 @@ function renderPublic(){
   const mapLink=x.google_maps_url?'<p><a class="maplink" rel="noopener noreferrer" target="_blank" href="'+escapeHTML(x.google_maps_url)+'">📍 View on Google Maps</a></p>':'';
   const detailLink='<p><a class="actionbtn" href="profile.html?campus='+encodeURIComponent(x.id)+'&lang='+encodeURIComponent(state.lang)+'">'+escapeHTML(state.lang==='ur'?'مکمل اسکول پروفائل دیکھیں':'View full school profile')+'</a></p>';
   const typeLine=x.school_type?'<p class="small">'+escapeHTML(t('schoolType'))+': '+escapeHTML(schoolTypeLabel(x.school_type))+'</p>':'';
-  return '<article class="schoolcard"><span class="tag">'+escapeHTML(t('recordLabel'))+'</span><h3>'+schoolLogoMarkup(x.logo_url)+escapeHTML(x.school||x.englishName)+'</h3><p><strong>'+escapeHTML(x.campus||'Main campus')+'</strong></p><p>📍 '+escapeHTML(place)+'</p>'+typeLine+detailLink+mapLink+siteLink+'</article>';
+  return '<article class="schoolcard"><span class="tag">'+escapeHTML(t('recordLabel'))+'</span><h3>'+schoolLogoMarkup(x.logo_url)+escapeHTML(x.school||x.englishName)+'</h3><p><strong>'+escapeHTML(x.campus||'Main campus')+'</strong></p><p>📍 '+escapeHTML(place)+'</p>'+typeLine+sbDistanceMarkup(x)+detailLink+mapLink+siteLink+'</article>';
  }).join(''):'<div class="empty">'+escapeHTML(state.publicCampuses.length?t('noResults'):t('noPublished'))+'</div>';
+ sbRenderGeo(matched);
 }
 function showAdminState(){const configured=validSetup();$('setupPanel').hidden=configured;$('loginPanel').hidden=!configured||!!state.userToken;$('adminData').hidden=!state.isAdmin;$('blockedPanel').hidden=true;$('adminSignOut').hidden=!state.userToken;if(!configured){$('setupUrl').value=state.config.supabaseUrl||'https://xmzrevedabfoehqrfi.supabase.co';$('setupKey').value=state.config.publishableKey||'';}else if(state.userToken&&!state.isAdmin){$('loginPanel').hidden=true;checkAdminAccess();}}
 async function signIn(email,password){
@@ -346,6 +348,7 @@ async function campusProfileForm(campus){
  }catch(error){setStatus('adminMessage','Profile details are not ready yet. First run the supplied Supabase migration. '+friendlyError(error),'error');return;}
  const feePlan=readFeePlan(existing.tuition_fee);
  const inputs=fields.map(([key,label,rows])=>'<label class="full"><span>'+escapeHTML(label)+'</span><textarea name="'+key+'" rows="'+rows+'" maxlength="10000" style="width:100%;resize:vertical;border:1px solid #cddde9;border-radius:10px;padding:12px;font:inherit;color:#163447">'+escapeHTML((key==='tuition_fee'?feePlan.legacy:existing[key])||'')+'</textarea></label>').join('');
+  const geoEditor='<div class="full"><h3>Campus map location</h3><p class="secondary">Enter the verified campus coordinates from Google Maps (right-click the exact school location and copy latitude and longitude). Leave both blank if unknown. Only published campus coordinates are used in public search.</p></div><label>Latitude<input name="sb_latitude" type="number" min="-90" max="90" step="any" value="'+escapeHTML(String(existing.latitude??''))+'"></label><label>Longitude<input name="sb_longitude" type="number" min="-180" max="180" step="any" value="'+escapeHTML(String(existing.longitude??''))+'"></label>';
  const feeEditor = `<div class="full"><h3>Grade-wise fees (PKR)</h3><p>Enter verified amounts only. Monthly and annual amounts must be entered separately. Leave unknown discounts blank.</p><div id="feeRows"></div><button type="button" id="addFeeRow">+ Add Grade Fee</button><h3>Additional fees</h3><div id="extraRows"></div><button type="button" id="addExtraRow">+ Add Additional Fee</button><label style="display:block;margin-top:12px">Verified offers (one per line)<textarea id="feeOffers" rows="3" style="width:100%"></textarea></label></div><div class="full"><h3>School video</h3><p>Upload an approved MP4/WebM video (max 50 MB), or paste a YouTube or direct video link. Uploaded videos are public. Clear the link and save to remove the video.</p><label>Video link<input id="campusVideo" type="url" style="width:100%"></label><label>Upload or replace video<input id="campusVideoFile" type="file" accept="video/mp4,video/webm" style="width:100%"></label><button type="button" id="clearCampusVideo">Remove video</button></div>`;
  const faqEditor = '<div class="full"><h3>Frequently Asked Questions</h3><div id="faqItems"></div><button type="button" id="addFaqItem">+ Add Question</button></div>';
  const photoEditor = `
@@ -359,7 +362,7 @@ async function campusProfileForm(campus){
   </div>
 `;
  showModal('Edit campus profile — '+campus.campus_name,
- '<form class="formgrid" id="campusProfileEditForm"><p class="full secondary">Only verified information should be published. School phone numbers are never displayed on the public profile. Parent reviews will require separate moderation.</p><label class="full"><span>'+escapeHTML(t('schoolType'))+'</span><select name="school_type">'+schoolTypeOptions(campus.school_type||'')+'</select></label>'+inputs+feeEditor+photoEditor+faqEditor+
+ '<form class="formgrid" id="campusProfileEditForm"><p class="full secondary">Only verified information should be published. School phone numbers are never displayed on the public profile. Parent reviews will require separate moderation.</p><label class="full"><span>'+escapeHTML(t('schoolType'))+'</span><select name="school_type">'+schoolTypeOptions(campus.school_type||'')+'</select></label>'+geoEditor+inputs+feeEditor+photoEditor+faqEditor+
  '<div class="full formrow"><button class="primary" type="submit">Save profile details</button><button id="cancelCampusProfile" type="button">Cancel</button></div><div class="full status" id="campusProfileStatus"></div></form>');
  $('cancelCampusProfile').onclick=closeModal;
  function addPricingRow(container, values, isExtra){
@@ -447,6 +450,9 @@ if (legacyFaqEntries.length) {
   const chosenType=String(data.get('school_type')||'');
   if(chosenType&&!SCHOOL_TYPES.includes(chosenType)){setStatus('campusProfileStatus','Please choose a valid school type.','error');return;}
   const payload={campus_id:campus.id,updated_at:new Date().toISOString()};
+  const lat=String(data.get('sb_latitude')??'').trim(),lng=String(data.get('sb_longitude')??'').trim();
+  if((lat||lng)&&(!lat||!lng||!sbValidCoords(lat,lng))){setStatus('campusProfileStatus','Enter both valid coordinates, or leave both blank.','error');return;}
+  if(Object.hasOwn(existing,'latitude')||lat||lng){payload.latitude=lat?Number(lat):null;payload.longitude=lng?Number(lng):null;}
   fields.forEach(([key])=>{payload[key]=String(data.get(key)||'').trim()||null});
   const collectPricing=id=>[...$(id).children].map(row=>Object.fromEntries([...row.querySelectorAll('[data-fee-key]')].map(el=>[el.dataset.feeKey,el.value.trim()])));
   const rows=collectPricing('feeRows').filter(v=>v.grade||v.original||v.discounted);
@@ -680,7 +686,7 @@ let sbSearchProfiles=new Map(),sbSearchRatings=new Map(),sbSearchGeneration=0;
 let sbSearchReady=false,sbSearchFailed=false,sbRatingsLoading=false;
 function sbSearchOptions(){
  const el=$('sbSort');if(!el)return;const old=el.value;
- const opts=[['','Default order','اصل ترتیب'],['name','Name A–Z','نام کے مطابق'],['feeAsc','Monthly fee: low to high','ماہانہ فیس: کم سے زیادہ'],['feeDesc','Monthly fee: high to low','ماہانہ فیس: زیادہ سے کم'],['rating','Highest parent rating','والدین کی بہترین درجہ بندی']];
+ const opts=[['','Default order','اصل ترتیب'],['name','Name A–Z','نام کے مطابق'],['feeAsc','Monthly fee: low to high','ماہانہ فیس: کم سے زیادہ'],['feeDesc','Monthly fee: high to low','ماہانہ فیس: زیادہ سے کم'],['rating','Highest parent rating','والدین کی بہترین درجہ بندی'],['distance','Nearest distance','قریب ترین فاصلہ']];
  el.innerHTML=opts.map(([v,en,ur])=>'<option value="'+v+'">'+escapeHTML(sbText(en,ur))+'</option>').join('');el.value=old;
 }
 function sbFeeValues(profile){
@@ -746,6 +752,136 @@ function sbInitAdvanced(){
  for(const id of sbAdvancedIds.slice(0,-1))$(id).onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('sbApply').click();}};
 }
 
+
+// Phase 3B: optional browser location and public campus map.
+let sbGeoCoords=new Map(),sbGeoGeneration=0,sbGeoReady=false,sbGeoFailed=false;
+let sbOrigin=null,sbMap=null,sbMapLayers=null,sbMapPromise=null,sbMapOpen=false,sbPicking=false,sbGeoMessage='',sbGeoMatches=[],sbGeoToken=0;
+function sbValidCoords(lat,lng){
+ return lat!==null&&lng!==null&&lat!==undefined&&lng!==undefined&&String(lat).trim()!==''&&String(lng).trim()!==''&&Number.isFinite(Number(lat))&&Number.isFinite(Number(lng))&&Math.abs(Number(lat))<=90&&Math.abs(Number(lng))<=180;
+}
+function sbDistance(a,b){
+ const rad=x=>x*Math.PI/180;
+ const q=Math.sin(rad(b[0]-a[0])/2)**2+Math.cos(rad(a[0]))*Math.cos(rad(b[0]))*Math.sin(rad(b[1]-a[1])/2)**2;
+ return 6371*2*Math.asin(Math.sqrt(Math.min(1,Math.max(0,q))));
+}
+function sbCampusDistance(x){const p=sbGeoCoords.get(x.id);return sbOrigin&&p?sbDistance(sbOrigin,p):null;}
+function sbDistanceMarkup(x){const d=sbCampusDistance(x);return d===null?'':'<p class="small">'+escapeHTML(d.toFixed(1)+' km · '+sbText('straight-line distance','سیدھی لکیر کا فاصلہ'))+'</p>';}
+function sbGeoResults(items){
+ if(!$('sbNearMe'))return items;
+ const distanceSort=$('sbSort')?.value==='distance';
+ if(!sbOrigin)return items;
+ const radius=Number($('sbRadius').value);
+ const matched=items.filter(x=>{const d=sbCampusDistance(x);return d!==null&&d<=radius;});
+ if(distanceSort)matched.sort((a,b)=>sbCampusDistance(a)-sbCampusDistance(b));
+ return matched;
+}
+async function sbLoadGeo(){
+ if(!$('sbNearMe'))return;
+ const gen=++sbGeoGeneration;sbGeoReady=false;sbGeoFailed=false;sbGeoCoords=new Map();
+ const ids=state.publicCampuses.map(x=>x.id);
+ for(let i=0;i<ids.length;i+=50){
+  try{
+   const rows=await request('/rest/v1/campus_profiles?select=campus_id,latitude,longitude&campus_id=in.('+ids.slice(i,i+50).map(encodeURIComponent).join(',')+')&limit=50');
+   if(gen!==sbGeoGeneration)return;
+   for(const r of rows)if(sbValidCoords(r.latitude,r.longitude))sbGeoCoords.set(r.campus_id,[Number(r.latitude),Number(r.longitude)]);
+  }catch{if(gen!==sbGeoGeneration)return;sbGeoFailed=true;}
+ }
+ if(gen!==sbGeoGeneration)return;sbGeoReady=true;renderPublic();
+}
+function sbResetGeo(){
+ sbGeoToken++;sbOrigin=null;sbGeoMessage='';sbPicking=false;
+ if($('sbPickPoint'))$('sbPickPoint').setAttribute('aria-pressed','false');
+ if($('sbNearMe'))$('sbNearMe').disabled=false;
+ if($('sbSort')?.value==='distance')$('sbSort').value='';
+}
+function sbSetOrigin(lat,lng){
+ if(!sbValidCoords(lat,lng))return;
+ sbOrigin=[Number(lat),Number(lng)];sbGeoMessage='';sbPicking=false;
+ $('sbPickPoint').setAttribute('aria-pressed','false');
+ if($('sbSort'))$('sbSort').value='distance';
+ renderPublic();
+ $('schoolResults').scrollIntoView({behavior:'smooth',block:'start'});
+}
+function sbGeoStatus(){
+ const el=$('sbGeoStatus');if(!el)return;
+ $('sbClearLocation').hidden=!sbOrigin;
+ let msg='';
+ if(sbGeoMessage==='pending')msg=sbText('Requesting your location…','آپ کا مقام معلوم کیا جا رہا ہے…');
+ if(sbGeoMessage==='denied')msg=sbText('Location unavailable. Allow location access or choose a point on the map.','مقام دستیاب نہیں۔ اجازت دیں یا نقشے پر مقام منتخب کریں۔');
+ if(sbGeoMessage==='unsupported')msg=sbText('Location is not supported. Choose a point on the map.','مقام دستیاب نہیں۔ نقشے پر مقام منتخب کریں۔');
+ if(sbOrigin&&!sbGeoMessage)msg=sbText('Showing schools within ','اس فاصلے کے اندر اسکول: ')+$('sbRadius').value+' km. '+(sbGeoReady?'':sbText('Loading coordinates…','مختصات لوڈ ہو رہے ہیں…'));
+ if(sbGeoFailed)msg+=' '+sbText('Some school coordinates could not be loaded.','کچھ اسکولوں کے مختصات لوڈ نہیں ہو سکے۔');
+ if(sbOrigin&&sbGeoReady&&!sbGeoCoords.size)msg+=' '+sbText('No published schools have saved coordinates yet.','ابھی کسی شائع شدہ اسکول کے مختصات محفوظ نہیں ہیں۔');
+ if(!sbOrigin&&$('sbSort')?.value==='distance')msg+=' '+sbText('Choose your location to sort by distance.','فاصلے کے مطابق ترتیب کے لیے مقام منتخب کریں۔');
+ el.textContent=msg;
+}
+function sbLeaflet(){
+ if(window.L)return Promise.resolve(window.L);
+ if(sbMapPromise)return sbMapPromise;
+ sbMapPromise=new Promise((resolve,reject)=>{
+  const css=document.createElement('link');css.rel='stylesheet';css.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';css.crossOrigin='anonymous';document.head.append(css);
+  const script=document.createElement('script');script.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';script.integrity='sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=';script.crossOrigin='anonymous';
+  script.onload=()=>window.L?resolve(window.L):reject(Error('Map library unavailable'));
+  script.onerror=()=>reject(Error('Map library unavailable'));document.head.append(script);
+ }).catch(e=>{sbMapPromise=null;throw e;});
+ return sbMapPromise;
+}
+async function sbOpenMap(){
+ sbMapOpen=true;$('sbMapPanel').hidden=false;$('sbShowMap').setAttribute('aria-expanded','true');
+ $('schoolCards').hidden=true;
+ $('sbMapStatus').textContent=sbText('Loading map…','نقشہ لوڈ ہو رہا ہے…');
+ $('schoolResults').scrollIntoView({behavior:'smooth',block:'start'});
+ try{
+  const L=await sbLeaflet();if(!sbMapOpen)return;
+  if(!sbMap){
+   sbMap=L.map('sbMap').setView([30.4,69.4],5);
+   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).on('tileerror',()=>{$('sbMapStatus').textContent=sbText('Some map tiles failed to load. Try again or switch to list view.','نقشے کے کچھ حصے لوڈ نہیں ہوئے۔ فہرست دیکھیں یا دوبارہ کوشش کریں۔');}).addTo(sbMap);
+   sbMapLayers=L.layerGroup().addTo(sbMap);
+   sbMap.on('click',e=>{if(sbPicking){sbGeoToken++;$('sbNearMe').disabled=false;sbSetOrigin(e.latlng.lat,e.latlng.lng);}});
+  }
+  sbMap.invalidateSize();sbDrawMap(true);
+ }catch{$('sbMapStatus').textContent=sbText('Map could not load. School list is still available.','نقشہ لوڈ نہیں ہوا۔ اسکولوں کی فہرست دستیاب ہے۔');$('schoolCards').hidden=false;}
+}
+function sbCloseMap(){
+ sbMapOpen=false;sbPicking=false;$('sbPickPoint').setAttribute('aria-pressed','false');
+ $('sbMapPanel').hidden=true;$('schoolCards').hidden=false;$('sbShowMap').setAttribute('aria-expanded','false');
+}
+function sbDrawMap(fit=false){
+ if(!sbMapOpen||!sbMap||!sbMapLayers)return;
+ const L=window.L;sbMapLayers.clearLayers();const points=[];
+ for(const x of sbGeoMatches){
+  const p=sbGeoCoords.get(x.id);if(!p)continue;points.push(p);
+  const popup=document.createElement('div'),name=document.createElement('strong'),link=document.createElement('a');
+  name.textContent=x.school||x.campus;link.textContent=sbText('View school profile','اسکول پروفائل دیکھیں');link.href='profile.html?campus='+encodeURIComponent(x.id)+'&lang='+encodeURIComponent(state.lang);
+  popup.append(name,document.createElement('br'));
+  const d=sbCampusDistance(x);if(d!==null){popup.append(document.createTextNode(d.toFixed(1)+' km'),document.createElement('br'));}
+  popup.append(link);
+  L.circleMarker(p,{radius:9,color:'#004773',weight:2,fillColor:'#00796f',fillOpacity:.9}).bindPopup(popup).addTo(sbMapLayers);
+ }
+ if(sbOrigin){
+  L.circleMarker(sbOrigin,{radius:7,color:'#004773',fillColor:'#ffb21c',fillOpacity:1}).bindTooltip(sbText('Search location','تلاش کا مقام')).addTo(sbMapLayers);
+  const ring=L.circle(sbOrigin,{radius:Number($('sbRadius').value)*1000,color:'#00796f',fillOpacity:.08}).addTo(sbMapLayers);
+  if(fit)sbMap.fitBounds(ring.getBounds(),{padding:[15,15],maxZoom:14});
+ }else if(fit&&points.length)sbMap.fitBounds(points,{padding:[30,30],maxZoom:14});
+ $('sbMapStatus').textContent=sbPicking?sbText('Click the map to choose a search location.','تلاش کا مقام منتخب کرنے کے لیے نقشے پر کلک کریں۔'):points.length+' '+sbText('matching schools on map. Schools without coordinates are omitted.','مطابق اسکول نقشے پر ہیں۔ مختصات کے بغیر اسکول شامل نہیں۔');
+}
+function sbRenderGeo(items){
+ if(!$('sbNearMe'))return;sbGeoMatches=items;sbGeoStatus();sbDrawMap(!sbPicking);
+}
+function sbInitGeo(){
+ if(!$('sbNearMe'))return;
+ $('sbNearMe').onclick=()=>{
+  if(!navigator.geolocation){sbGeoMessage='unsupported';sbGeoStatus();return;}
+  const token=++sbGeoToken;$('sbNearMe').disabled=true;sbGeoMessage='pending';sbGeoStatus();
+  navigator.geolocation.getCurrentPosition(p=>{if(token!==sbGeoToken)return;$('sbNearMe').disabled=false;sbSetOrigin(p.coords.latitude,p.coords.longitude);},()=>{if(token!==sbGeoToken)return;$('sbNearMe').disabled=false;sbGeoMessage='denied';sbGeoStatus();},{enableHighAccuracy:false,timeout:12000,maximumAge:60000});
+ };
+ $('sbRadius').onchange=renderPublic;
+ $('sbClearLocation').onclick=()=>{sbResetGeo();renderPublic();};
+ $('sbShowMap').onclick=()=>{if(sbMapOpen)sbCloseMap();else void sbOpenMap();};
+ $('sbListView').onclick=sbCloseMap;
+ $('sbPickPoint').onclick=()=>{sbPicking=!sbPicking;$('sbPickPoint').setAttribute('aria-pressed',String(sbPicking));sbDrawMap(false);};
+}
+
 // UI events
 $('homeLink').onclick=()=>switchView('directory');$('navDirectory').onclick=()=>switchView('directory');$('navAdmin').onclick=()=>switchView('admin');$('languageButton').onclick=()=>{state.lang=state.lang==='en'?'ur':'en';updateLabels();populateFilters()};
 $('nameFilter').oninput=renderPublic;
@@ -753,7 +889,7 @@ $('provinceFilter').onchange=()=>{$('districtFilter').value='';$('tehsilFilter')
 $('districtFilter').onchange=()=>{$('tehsilFilter').value='';populateFilters();renderPublic()};
 $('tehsilFilter').onchange=renderPublic;
 if($('schoolTypeFilter'))$('schoolTypeFilter').onchange=renderPublic;
-$('clearFilters').onclick=()=>{for(const id of sbAdvancedIds)if($(id))$(id).value='';$('nameFilter').value='';$('provinceFilter').value='';$('districtFilter').value='';$('tehsilFilter').value='';if($('schoolTypeFilter'))$('schoolTypeFilter').value='';populateFilters();renderPublic()};
+$('clearFilters').onclick=()=>{sbResetGeo();for(const id of sbAdvancedIds)if($(id))$(id).value='';$('nameFilter').value='';$('provinceFilter').value='';$('districtFilter').value='';$('tehsilFilter').value='';if($('schoolTypeFilter'))$('schoolTypeFilter').value='';populateFilters();renderPublic()};
 $('configForm').onsubmit=async (event)=>{event.preventDefault();state.config={supabaseUrl:$('setupUrl').value.trim().replace(/\/$/,''),publishableKey:$('setupKey').value.trim()};if(!validSetup()){setStatus('configMessage','Enter a valid https://project.supabase.co URL and an sb_publishable_ key.','error');return;}localWrite(state.config);setStatus('configMessage',t('setupSaved'),'ok');await loadPublic();$('setupPanel').hidden=true;$('loginPanel').hidden=false;};
 $('changeConnection').onclick=()=>{$('setupPanel').hidden=false;$('loginPanel').hidden=true;$('setupUrl').value=state.config.supabaseUrl;$('setupKey').value=state.config.publishableKey};
 $('loginForm').onsubmit=async(event)=>{event.preventDefault();const email=$('loginEmail').value.trim(),password=$('loginPassword').value;if(!email||!password){setStatus('loginMessage',t('passwordError'),'error');return;}const button=$('loginButton');button.disabled=true;try{await signIn(email,password);$('loginPassword').value='';}catch(error){setStatus('loginMessage','Sign-in failed: '+friendlyError(error),'error');state.userToken=null;state.isAdmin=false;$('loginPanel').hidden=false;}finally{button.disabled=false}};
@@ -763,4 +899,4 @@ $('schoolManagement').onclick=event=>{const button=event.target.closest('button[
 $('campusManagement').onclick=event=>{const button=event.target.closest('button[data-action]');if(!button)return;if(button.dataset.action==='featured-settings'){const campus=state.campuses.find(c=>c.id===button.dataset.id);if(campus)featuredSettings(campus);return;}if(button.dataset.action==='manage-reviews'){const campus=state.campuses.find(c=>c.id===button.dataset.id);if(campus)manageCampusReviews(campus);}else if(button.dataset.action==='toggle-campus')toggleCampus(button.dataset.id);else if(button.dataset.action==='edit-campus-profile'){const campus=state.campuses.find(c=>c.id===button.dataset.id);if(campus)campusProfileForm(campus);}};
 $('closeModal').onclick=closeModal;$('modalOverlay').onclick=event=>{if(event.target===$('modalOverlay'))closeModal()};document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modalOverlay').hidden)closeModal()});
 
-initializeEnhancements();sbInitAdvanced();state.config=currentConfig();updateLabels();$('setupUrl').value=state.config.supabaseUrl||'https://xmzrevedabfoehqrfi.supabase.co';$('setupKey').value=state.config.publishableKey||'';if(IS_ADMIN_PAGE){switchView('admin');}else{loadPublic();}
+initializeEnhancements();sbInitAdvanced();sbInitGeo();state.config=currentConfig();updateLabels();$('setupUrl').value=state.config.supabaseUrl||'https://xmzrevedabfoehqrfi.supabase.co';$('setupKey').value=state.config.publishableKey||'';if(IS_ADMIN_PAGE){switchView('admin');}else{loadPublic();}
