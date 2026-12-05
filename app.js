@@ -146,7 +146,7 @@ function normalizeCampus(row){
  // Older campus records still fall back to their tehsil or legacy area location.
  const directDistrict=row.districts||{},directProvince=directDistrict.provinces||{};
  const school=row.schools||{};
- return {id:row.id,schoolId:row.school_id,school:localizedName(school),englishName:school.name||'',urduName:school.name_ur||'',campus:row.campus_name||'',province:province.name||directProvince.name||legacyProvince.name||'',district:district.name||directDistrict.name||legacyDistrict.name||'',tehsil:tehsil.name||'',legacyArea:legacyArea.name||'',legacyCity:legacyCity.name||'',google_maps_url:validatedMapsUrl(row.google_maps_url),website:school.website||'',logo_url:school.logo_url||'',school_type:SCHOOL_TYPES.includes(row.school_type)?row.school_type:'',is_published:row.is_published===true};
+ return {id:row.id,schoolId:row.school_id,isPartner:row.is_partner===true,school:localizedName(school),englishName:school.name||'',urduName:school.name_ur||'',campus:row.campus_name||'',province:province.name||directProvince.name||legacyProvince.name||'',district:district.name||directDistrict.name||legacyDistrict.name||'',tehsil:tehsil.name||'',legacyArea:legacyArea.name||'',legacyCity:legacyCity.name||'',google_maps_url:validatedMapsUrl(row.google_maps_url),website:school.website||'',logo_url:school.logo_url||'',school_type:SCHOOL_TYPES.includes(row.school_type)?row.school_type:'',is_published:row.is_published===true};
 }
 // Public location filters use the reference tables, not the published campus list.
 // This makes provinces/districts/tehsils available even when no campuses are published.
@@ -170,7 +170,7 @@ async function loadPublic(){
  // Load published campuses and geographic reference data separately so one issue
  // doesn't silently erase the other type of result.
  const results=await Promise.allSettled([
-  request('/rest/v1/campuses?select=id,campus_name,school_id,is_published,school_type,google_maps_url,schools(name,name_ur,website,logo_url),districts(name,provinces(name)),tehsils(name,districts(name,provinces(name))),areas(name,cities(name,districts(name,provinces(name))))&is_published=eq.true&limit=1000'),
+  request('/rest/v1/campuses?select=id,campus_name,school_id,is_published,is_partner,school_type,google_maps_url,schools(name,name_ur,website,logo_url),districts(name,provinces(name)),tehsils(name,districts(name,provinces(name))),areas(name,cities(name,districts(name,provinces(name))))&is_published=eq.true&limit=1000'),
   loadPublicCatalogTable('provinces','id,name'),
   loadPublicCatalogTable('districts','id,name,province_id'),
   loadPublicCatalogTable('tehsils','id,name,district_id')
@@ -230,6 +230,7 @@ function populateFilters(){
 }
 
 function renderPublic(){
+ sb4Render();
  renderFeatured();
  const cards=$('schoolCards');if(!cards)return;
  if(!validSetup()){
@@ -1022,3 +1023,26 @@ $('campusManagement').onclick=event=>{const button=event.target.closest('button[
 $('closeModal').onclick=closeModal;$('modalOverlay').onclick=event=>{if(event.target===$('modalOverlay'))closeModal()};document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modalOverlay').hidden)closeModal()});
 
 initializeEnhancements();sbInitAdvanced();sbInitGeo();sbInitSmart();state.config=currentConfig();updateLabels();$('setupUrl').value=state.config.supabaseUrl||'https://xmzrevedabfoehqrfi.supabase.co';$('setupKey').value=state.config.publishableKey||'';if(IS_ADMIN_PAGE){switchView('admin');}else{loadPublic();}
+
+// Phase 4A: public statistics and confirmed partners; no private records or new database access.
+function sb4Render(){
+ const box=$('sb4PartnerList');if(!box)return;
+ const ready=state.connected&&validSetup();
+ const rows=ready?state.publicCampuses.filter(x=>x.is_published):[];
+ const schools=new Set(rows.map(x=>x.schoolId).filter(Boolean));
+ const partners=new Map();
+ rows.filter(x=>x.isPartner&&x.schoolId).forEach(x=>{
+   if(!partners.has(x.schoolId)||(!partners.get(x.schoolId).logo_url&&x.logo_url))partners.set(x.schoolId,x);
+ });
+ for(const [id,n] of [['sb4Schools',schools.size],['sb4Campuses',rows.length],['sb4Partners',partners.size]])$(id).textContent=ready?String(n):'—';
+ $('sb4StatsStatus').textContent=ready?sbText('Counts reflect published records loaded from the directory'+(rows.length>=1000?' (up to 1,000 campuses).':'.'),'اعداد ڈائریکٹری سے حاصل کردہ شائع شدہ ریکارڈ کے مطابق ہیں'+(rows.length>=1000?' (زیادہ سے زیادہ ۱۰۰۰ کیمپس)۔':'۔')):sbText('Statistics are not available yet.','اعداد ابھی دستیاب نہیں ہیں۔');
+ box.replaceChildren();
+ for(const x of partners.values()){
+   const a=document.createElement('a');a.className='sb4-partner';a.href='profile.html?campus='+encodeURIComponent(x.id)+'&lang='+encodeURIComponent(state.lang);
+   const name=state.lang==='ur'?(x.urduName||x.englishName):(x.englishName||x.urduName);
+   const logo=sbHttps(x.logo_url);
+   if(logo){const img=document.createElement('img');img.src=logo;img.alt='';img.loading='lazy';img.addEventListener('error',()=>img.remove(),{once:true});a.append(img);}
+   const label=document.createElement('span');label.textContent=name||x.campus;a.append(label);box.append(a);
+ }
+ $('sb4PartnerStatus').textContent=!ready?sbText('Partner information is temporarily unavailable.','شراکت داروں کی معلومات فی الحال دستیاب نہیں ہیں۔'):partners.size?'':sbText('No confirmed partner schools are currently published.','فی الحال کوئی تصدیق شدہ شراکت دار اسکول شائع نہیں ہے۔');
+}
