@@ -1046,3 +1046,51 @@ function sb4Render(){
  }
  $('sb4PartnerStatus').textContent=!ready?sbText('Partner information is temporarily unavailable.','شراکت داروں کی معلومات فی الحال دستیاب نہیں ہیں۔'):partners.size?'':sbText('No confirmed partner schools are currently published.','فی الحال کوئی تصدیق شدہ شراکت دار اسکول شائع نہیں ہے۔');
 }
+
+// Phase 4B: parent inquiries. Public site key only; never place a secret here.
+const SB4B_SITE_KEY = 'REPLACE_WITH_TURNSTILE_SITE_KEY';
+function sb4bInit(){
+ const form=$('sbInquiryForm');
+ if(form){
+  let widget=null,token='',busy=false;
+  const send=$('sbInquirySend');
+  const msg=(en,ur,kind='')=>setStatus('sbInquiryStatus',sbText(en,ur),kind);
+  const sync=()=>{send.disabled=busy||!token||!validSetup();};
+  if(SB4B_SITE_KEY.startsWith('REPLACE_')){msg('Online inquiries are not available yet.','آن لائن درخواستیں ابھی دستیاب نہیں ہیں۔');return;}
+  const script=document.createElement('script');script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';script.async=true;
+  script.onload=()=>{try{widget=window.turnstile.render('#sbCaptcha',{sitekey:SB4B_SITE_KEY,callback:v=>{token=v;sync();},'expired-callback':()=>{token='';sync();},'error-callback':()=>{token='';sync();msg('Verification unavailable. Please reload.','تصدیق دستیاب نہیں۔ صفحہ دوبارہ کھولیں۔','error');}});}catch{msg('Verification unavailable.','تصدیق دستیاب نہیں۔','error');}};
+  script.onerror=()=>msg('Verification unavailable. Please reload.','تصدیق دستیاب نہیں۔ صفحہ دوبارہ کھولیں۔','error');document.head.append(script);
+  form.addEventListener('submit',async e=>{e.preventDefault();if(busy||!token||!validSetup())return;busy=true;sync();const body=Object.fromEntries(new FormData(form));body.captcha_token=token;
+   try{const result=await request('/functions/v1/submit-parent-inquiry',{method:'POST',body});if(result?.success!==true)throw Error('Submission failed');form.reset();msg('Inquiry submitted successfully. Thank you!','درخواست کامیابی سے بھیج دی گئی۔ شکریہ!','ok');}
+   catch{msg('Unable to submit. Please verify again and retry.','درخواست نہیں بھیجی جا سکی۔ دوبارہ تصدیق کریں۔','error');}
+   finally{token='';busy=false;sync();if(widget!==null)window.turnstile.reset(widget);}
+  });
+ }
+ const list=$('sbInquiryList');if(!list)return;
+ const panel=$('adminData'),filter=$('sbInquiryFilter'),load=$('sbInquiryLoad');
+ let version=0;
+ const active=()=>state.isAdmin&&!!state.userToken&&!panel.hidden;
+ const status=(en,ur,kind='')=>setStatus('sbAdminInquiryStatus',sbText(en,ur),kind);
+ const states=[['new','New','نئی'],['contacted','Contacted','رابطہ ہوا'],['in_progress','In progress','جاری'],['closed','Closed','بند']];
+ const clear=()=>{version++;list.replaceChildren();$('sbAdminInquiryStatus').textContent='';load.disabled=false;};
+ new MutationObserver(()=>{if(!active())clear();}).observe(panel,{attributes:true,attributeFilter:['hidden']});
+ for(const id of ['adminSignOut','blockedSignout'])$(id)?.addEventListener('click',clear);
+ async function refresh(){
+  if(!active()){clear();return;}const v=++version,session=state.userToken;load.disabled=true;list.replaceChildren();status('Loading…','لوڈ ہو رہا ہے…');
+  const still=()=>v===version&&active()&&session===state.userToken;
+  try{const rows=await request('/rest/v1/parent_inquiries?select=id,parent_name,phone,email,province,district,city,preferred_school,grade,budget,message,status,admin_notes,created_at&order=created_at.desc&limit=100'+(filter.value?'&status=eq.'+encodeURIComponent(filter.value):''),{authenticated:true});if(!still())return;
+   status(rows.length?`${rows.length} inquiries loaded.`:'No inquiries found.',rows.length?`${rows.length} درخواستیں لوڈ ہوئیں۔`:'کوئی درخواست نہیں ملی۔');
+   for(const r of rows){const card=document.createElement('article');card.className='dataitem';const heading=document.createElement('h3');heading.textContent=r.parent_name||'—';card.append(heading);
+    for(const [key,en,ur] of [['phone','Phone','فون'],['email','Email','ای میل'],['province','Province','صوبہ'],['district','District','ضلع'],['city','City','شہر'],['preferred_school','School','اسکول'],['grade','Grade','جماعت'],['budget','Budget (PKR)','بجٹ'],['message','Message','پیغام'],['created_at','Received','موصول']]){if(!r[key])continue;const line=document.createElement('p');line.textContent=sbText(en,ur)+': '+r[key];card.append(line);}
+    const sl=document.createElement('label');sl.textContent=sbText('Status','حالت');const select=document.createElement('select');for(const [val,en,ur] of states){const opt=document.createElement('option');opt.value=val;opt.textContent=sbText(en,ur);select.append(opt);}select.value=r.status;sl.append(select);card.append(sl);
+    const nl=document.createElement('label');nl.textContent=sbText('Private admin notes','نجی انتظامی نوٹس');const notes=document.createElement('textarea');notes.maxLength=4000;notes.value=r.admin_notes||'';nl.append(notes);card.append(nl);
+    const actions=document.createElement('div');actions.className='formrow';const save=document.createElement('button');save.className='primary';save.type='button';save.textContent=sbText('Save changes','محفوظ کریں');const del=document.createElement('button');del.type='button';del.className='warning';del.textContent=sbText('Delete inquiry','درخواست حذف کریں');actions.append(save,del);card.append(actions);
+    async function mutate(remove){if(!still())return;if(remove&&!confirm(sbText('Permanently delete this inquiry?','یہ درخواست مستقل حذف کریں؟')))return;save.disabled=del.disabled=true;try{const result=await request('/rest/v1/parent_inquiries?id=eq.'+encodeURIComponent(r.id),{method:remove?'DELETE':'PATCH',...(remove?{}:{body:{status:select.value,admin_notes:notes.value.trim()}}),authenticated:true,prefer:'return=representation'});if(!still())return;if(!Array.isArray(result)||result.length!==1)throw Error('No row changed');await refresh();}catch{if(still())status('Change failed. Refresh and try again.','تبدیلی ناکام۔ دوبارہ کوشش کریں۔','error');}finally{save.disabled=del.disabled=false;}}
+    save.onclick=()=>mutate(false);del.onclick=()=>mutate(true);list.append(card);
+   }
+  }catch{if(still())status('Unable to load inquiries. Check administrator access.','درخواستیں لوڈ نہیں ہو سکیں۔ انتظامی رسائی چیک کریں۔','error');}finally{if(still())load.disabled=false;}
+ }
+ load.onclick=refresh;filter.onchange=refresh;
+ $('languageButton').addEventListener('click',()=>{if(active()&&list.childElementCount)refresh();});
+}
+sb4bInit();
