@@ -1048,7 +1048,7 @@ function sb4Render(){
 }
 
 // Phase 4B: parent inquiries. Public site key only; never place a secret here.
-const SB4B_SITE_KEY = 'REPLACE_WITH_TURNSTILE_SITE_KEY';
+const SB4B_SITE_KEY = '0x4AAAAAAGi_5Oll8lfrLTco';
 function sb4bInit(){
  const form=$('sbInquiryForm');
  if(form){
