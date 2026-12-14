@@ -267,14 +267,77 @@ async function checkAdminAccess(){
   state.isAdmin=true;await loadAdmin();$('adminData').hidden=false;
  }catch(error){state.isAdmin=false;$('blockedPanel').hidden=false;$('blockedText').textContent=t('permissionError')+' Details: '+friendlyError(error);}
 }
+// Fetch every accessible row, even when PostgREST caps individual responses.
+async function loadAdminTable(table,columns,order){
+ const rows=[],seen=new Set(),pageSize=250;
+ const token=state.userToken;
+ for(let offset=0;;){
+  if(!state.isAdmin||state.userToken!==token)throw Error('Administrator session changed.');
+  const page=await request('/rest/v1/'+table+'?select='+columns+'&order='+order+'&limit='+pageSize+'&offset='+offset,{authenticated:true});
+  if(!Array.isArray(page))throw Error('Unexpected response for '+table);
+  if(!page.length)return rows;
+  for(const row of page){
+   if(!row.id||seen.has(row.id))throw Error('Repeated or missing record ID while loading '+table+'. Refresh and retry.');
+   seen.add(row.id);rows.push(row);
+  }
+  offset+=page.length;
+ }
+}
+const adminPages={school:{page:0,query:''},campus:{page:0,query:'',status:''}};
+const adminPageSize=25;
+function adminPageRows(kind,rows){
+ const p=adminPages[kind],isCampus=kind==='campus';
+ const list=$(isCampus?'campusManagement':'schoolManagement');
+ if(!list)return [];
+ let toolbar=$('sbAdminPaging'+kind);
+ if(!toolbar){
+  toolbar=document.createElement('div');
+  toolbar.id='sbAdminPaging'+kind;
+  toolbar.style.cssText='display:grid;gap:10px;margin:14px 0';
+  toolbar.innerHTML='<label><span data-paging-label></span><input type="search" data-paging-search></label>'
+   +(isCampus?'<label><span data-paging-status-label></span><select data-paging-status><option value=""></option><option value="published"></option><option value="unpublished"></option></select></label>':'')
+   +'<div class="formrow" style="flex-wrap:wrap"><button type="button" data-paging-prev></button><button type="button" data-paging-next></button><span class="secondary" aria-live="polite" data-paging-info></span></div>';
+  list.before(toolbar);
+  toolbar.querySelector('[data-paging-search]').oninput=e=>{p.query=e.target.value;p.page=0;renderAdmin()};
+  const select=toolbar.querySelector('[data-paging-status]');
+  if(select)select.onchange=e=>{p.status=e.target.value;p.page=0;renderAdmin()};
+  toolbar.querySelector('[data-paging-prev]').onclick=()=>{p.page--;renderAdmin()};
+  toolbar.querySelector('[data-paging-next]').onclick=()=>{p.page++;renderAdmin()};
+ }
+ const q=p.query.trim().toLowerCase();
+ const schools=new Map(state.schools.map(r=>[r.id,r])),areas=new Map(state.areas.map(r=>[r.id,r])),districts=new Map(state.districts.map(r=>[r.id,r])),tehsils=new Map(state.tehsils.map(r=>[r.id,r]));
+ const matched=rows.filter(r=>{
+  if(isCampus&&p.status&&((r.is_published===true)!==(p.status==='published')))return false;
+  const school=schools.get(r.school_id),area=areas.get(r.area_id);
+  const fields=isCampus?[r.campus_name,r.emis_number,r.address,school?.name,school?.name_ur,area?.name,area?.location,districts.get(r.district_id)?.name,tehsils.get(r.tehsil_id)?.name]:[r.name,r.name_ur,r.website];
+  return !q||fields.some(v=>String(v??'').toLowerCase().includes(q));
+ });
+ const maxPage=Math.max(0,Math.ceil(matched.length/adminPageSize)-1);
+ p.page=Math.max(0,Math.min(maxPage,p.page));
+ const offset=p.page*adminPageSize;
+ const ur=state.lang==='ur';
+ toolbar.querySelector('[data-paging-label]').textContent=ur?'تلاش کریں':isCampus?'Search campus, school, EMIS or location':'Search school name or website';
+ const input=toolbar.querySelector('[data-paging-search]');if(input.value!==p.query)input.value=p.query;
+ const select=toolbar.querySelector('[data-paging-status]');
+ if(select){
+  toolbar.querySelector('[data-paging-status-label]').textContent=ur?'اشاعت کی حالت':'Publication status';
+  [ur?'تمام':'All statuses',ur?'شائع شدہ':'Published',ur?'غیر شائع شدہ':'Unpublished'].forEach((v,i)=>select.options[i].textContent=v);
+  select.value=p.status;
+ }
+ const prev=toolbar.querySelector('[data-paging-prev]'),next=toolbar.querySelector('[data-paging-next]');
+ prev.textContent=ur?'پچھلا':'Previous';next.textContent=ur?'اگلا':'Next';
+ prev.disabled=p.page===0;next.disabled=p.page>=maxPage;
+ toolbar.querySelector('[data-paging-info]').textContent=(matched.length?offset+1:0)+'–'+Math.min(offset+adminPageSize,matched.length)+(ur?' از ':' of ')+matched.length;
+ return matched.slice(offset,offset+adminPageSize);
+}
 async function loadAdmin(){
  const [schools,campuses,areas,provinces,districts,tehsils]=await Promise.all([
-  request('/rest/v1/schools?select=id,name,name_ur,website,school_type,logo_url&order=name.asc&limit=500',{authenticated:true}),
-  request('/rest/v1/campuses?select=id,school_id,area_id,tehsil_id,district_id,google_maps_url,campus_name,is_published,school_type,featured_rank,is_verified,is_partner&order=created_at.desc&limit=500',{authenticated:true}),
-  request('/rest/v1/areas?select=id,name,cities(id,name,districts(id,name,provinces(id,name)))&limit=1000',{authenticated:true}),
-  request('/rest/v1/provinces?select=id,name&order=name.asc&limit=1000',{authenticated:true}),
-  request('/rest/v1/districts?select=id,name,province_id&order=name.asc&limit=1000',{authenticated:true}),
-  request('/rest/v1/tehsils?select=id,name,district_id&order=name.asc&limit=2000',{authenticated:true})
+  loadAdminTable('schools','id,name,name_ur,website,school_type,logo_url','name.asc,id.asc'),
+  loadAdminTable('campuses','id,school_id,area_id,tehsil_id,district_id,google_maps_url,campus_name,is_published,school_type,featured_rank,is_verified,is_partner,emis_number,address','created_at.desc,id.asc'),
+  loadAdminTable('areas','id,name,cities(id,name,districts(id,name,provinces(id,name)))','name.asc,id.asc'),
+  loadAdminTable('provinces','id,name','name.asc,id.asc'),
+  loadAdminTable('districts','id,name,province_id','name.asc,id.asc'),
+  loadAdminTable('tehsils','id,name,district_id','name.asc,id.asc')
  ]);
  state.schools=schools||[];state.campuses=campuses||[];
  state.provinces=provinces||[];state.districts=districts||[];state.tehsils=tehsils||[];
@@ -289,13 +352,14 @@ function renderAdmin(){
  $('schoolMetric').textContent=state.schools.length;
  $('campusMetric').textContent=state.campuses.length;
  $('publishedMetric').textContent=state.campuses.filter(x=>x.is_published===true).length;
- $('schoolManagement').innerHTML=state.schools.length?state.schools.map(s=>'<div class="dataitem"><strong>'+escapeHTML(localizedName(s))+'</strong><p>'+escapeHTML(s.website||'')+'</p><div class="actions"><button class="actionbtn" type="button" data-action="edit-school" data-id="'+escapeHTML(s.id)+'">'+escapeHTML(t('edit'))+'</button></div></div>').join(''):'<div class="secondary">No schools yet.</div>';
- $('campusManagement').innerHTML=state.campuses.length?state.campuses.map(c=>{
+ const schoolRows=adminPageRows('school',state.schools),campusRows=adminPageRows('campus',state.campuses);
+ $('schoolManagement').innerHTML=schoolRows.length?schoolRows.map(s=>'<div class="dataitem"><strong>'+escapeHTML(localizedName(s))+'</strong><p>'+escapeHTML(s.website||'')+'</p><div class="actions"><button class="actionbtn" type="button" data-action="edit-school" data-id="'+escapeHTML(s.id)+'">'+escapeHTML(t('edit'))+'</button></div></div>').join(''):'<div class="secondary">No matching schools.</div>';
+ $('campusManagement').innerHTML=campusRows.length?campusRows.map(c=>{
   const school=state.schools.find(s=>s.id===c.school_id),th=state.tehsils.find(t=>t.id===c.tehsil_id),legacy=state.areas.find(a=>a.id===c.area_id);
   const district=state.districts.find(d=>d.id===(th?.district_id||c.district_id)),province=state.provinces.find(p=>p.id===district?.province_id);
-  const place=th?[th.name,district?.name,province?.name].filter(Boolean).join(' · '):district?[district.name,province?.name].filter(Boolean).join(' · '):legacy?[legacy.name,legacy.location].filter(Boolean).join(' · '):'Location not set';
+  const place=legacy?[legacy.name,legacy.location].filter(Boolean).join(' · '):th?[th.name,district?.name,province?.name].filter(Boolean).join(' · '):district?[district.name,province?.name].filter(Boolean).join(' · '):'Location not set';
   return '<div class="dataitem"><strong>'+escapeHTML(c.campus_name||'Main campus')+'</strong><p>'+escapeHTML(school?.name||'School')+' · '+escapeHTML(place)+'</p><p class="small">'+escapeHTML(t('schoolType'))+': '+escapeHTML(schoolTypeLabel(c.school_type))+'</p><span class="tag">'+(c.is_published?'Published':'Unpublished')+'</span><div class="actions"><button class="actionbtn '+(c.is_published?'warning':'')+'" type="button" data-action="toggle-campus" data-id="'+escapeHTML(c.id)+'">'+escapeHTML(c.is_published?t('unpublish'):t('publish'))+'</button> <button class="actionbtn" type="button" data-action="edit-campus-profile" data-id="'+escapeHTML(c.id)+'">'+escapeHTML(state.lang==='ur'?'تفصیلی پروفائل':'Edit profile')+'</button> <button class="actionbtn" type="button" data-action="manage-reviews" data-id="'+escapeHTML(c.id)+'">Manage reviews</button></div></div>';
- }).join(''):'<div class="secondary">No campuses yet.</div>';
+ }).join(''):'<div class="secondary">No matching campuses.</div>';
  addFeaturedAdminButtons();
 }
 function showModal(title,body){$('modalTitle').textContent=title;$('modalBody').innerHTML=body;$('modalOverlay').hidden=false;}
