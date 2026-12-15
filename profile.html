@@ -48,6 +48,21 @@ header .topbar nav button:hover,header .top .btn:hover,header .top .lang:hover{b
 
 .hero{background:linear-gradient(115deg,#004773,#103c46)}.hero:after{background:linear-gradient(105deg,rgba(0,52,78,.82),rgba(9,55,67,.42)),linear-gradient(0deg,#102d3a 0%,transparent 70%)}.hero-highlights{background:#102d3ab5}.hero .btn.request-hero{background:#00796f;border-color:#43c7b3}.card h2:after{background:#00796f}
 </style>
+<style>
+/* Responsive profile: constrain intrinsic widths without hiding page content. */
+.wrap,#profilePage,.hero,.section-nav,.body-grid,.sections,.sidebar,.card{min-width:0;max-width:100%}
+.wrap{width:100%;max-width:1440px}
+.hero-title-row>div,.hero-highlight>div,.hero-fact>div,.about-layout>*,.body-grid>*,.section-rows>*,.review-layout>*{min-width:0}
+.hero-highlight,.hero-fact,.card,.sidebar,.fee-row,.facility-item{overflow-wrap:anywhere}
+.section-nav{width:100%;overflow-x:auto;overscroll-behavior-inline:contain}
+.section-nav a{flex:none}
+img,video,iframe{max-width:100%}
+.about-media,.school-video-frame,.review-cards,fieldset{min-width:0;max-width:100%}
+.btn,.profile-tabs button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:1150px){.body-grid{grid-template-columns:minmax(0,1fr) 260px}.hero-highlights{gap:16px;padding:22px}.hero-facts{padding:22px}.about-layout{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:900px){.body-grid{grid-template-columns:minmax(0,1fr)}.hero-highlights{grid-template-columns:repeat(2,minmax(0,1fr))}.hero-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.hero-highlights,.hero-facts,.about-layout,.review-layout{grid-template-columns:minmax(0,1fr)}.card{padding:18px}.hero-title-row{flex-wrap:wrap}.hero-main{padding:24px 18px}.section-nav{margin:16px 0}.school-whatsapp-float{max-width:calc(100% - 24px)}}
+</style>
 </head>
 <body>
 <header><div class="top"><a class="brand" href="./" aria-label="SchoolsBridge.ai home"><span class="brand-icon"><img src="schoolsbridge-mark.png" alt="" width="46" height="46"></span><span class="brand-light">Schools<span class="brand-bridge">Bridge</span><span class="brand-dot">.ai</span></span></a><div class="top-actions"><a class="btn" href="./" id="backLink" data-i18n="back">← Find schools</a><button class="lang" id="languageButton" type="button">اردو</button></div></div></header>
@@ -86,7 +101,18 @@ function config(){let saved={};try{saved=JSON.parse(localStorage.getItem('school
 async function api(q,optional=false){const c=config();if(!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(c.url)||!/^sb_publishable_[a-zA-Z0-9_-]+$/.test(c.key))throw Error(T('setup'));const response=await fetch(c.url.replace(/\/$/,'')+'/rest/v1/'+q,{headers:{apikey:c.key}});if(!response.ok){if(optional)return null;throw Error('Supabase '+response.status)}return response.json()}
 function showNotice(message,hasError=false){if(hasError)$('indexingPolicy').content='noindex';$('notice').hidden=false;$('notice').className='notice'+(hasError?' error':'');$('notice').textContent=message}
 function put(id,value){$(id).textContent=value||'—'}
-function field(id,value){document.querySelectorAll('[data-field="'+id+'"]').forEach(el=>{el.textContent=value||T('missing');el.classList.toggle('empty',!value)})}
+// Render limited bold markup as text nodes, never as injected HTML.
+function renderBoldText(el,value){
+ const text=String(value??'');el.replaceChildren();
+ const pattern=/\*\*([^*\n]+)\*\*/g;let start=0;
+ for(const match of text.matchAll(pattern)){
+  el.append(document.createTextNode(text.slice(start,match.index)));
+  const bold=document.createElement('strong');bold.textContent=match[1];el.append(bold);
+  start=match.index+match[0].length;
+ }
+ el.append(document.createTextNode(text.slice(start)));
+}
+function field(id,value){document.querySelectorAll('[data-field="'+id+'"]').forEach(el=>{renderBoldText(el,value||T('missing'));el.classList.toggle('empty',!value)})}
 function parseFaqs(raw){
  const source=String(raw||'').replace(/\r\n?/g,'\n').trim();
  if(!source)return [];
@@ -214,7 +240,7 @@ Object.assign(translations.ur,{representative:'کیا آپ اس اسکول کے 
 function renderHero(whatsappLink,org,schoolCampus,locationString){
  const cover=$('heroCover'),photo=String(profile.gallery_urls||'').split(/\r?\n/).map(safeUrl).find(Boolean);
  cover.hidden=!photo;cover.onerror=()=>{cover.hidden=true};if(photo){if(cover.getAttribute('src')!==photo)cover.src=photo;}else cover.removeAttribute('src');
- const summary=(value)=>{const v=String(value||'').trim();return v.length>230?v.slice(0,227)+'…':v||T('missing');};
+ const summary=(value)=>{const v=String(value||'').replace(/\*\*([^*\n]+)\*\*/g,'$1').trim();return v.length>230?v.slice(0,227)+'…':v||T('missing');};
  put('heroCurriculum',summary(profile.curriculum));put('heroFacilities',summary(profile.facilities));put('heroDistrict',locationString);put('heroTypeValue',T('privateSchool'));put('heroGenderValue',T(({co_education:'coEducation',boys:'boysOnly',girls:'girlsOnly'})[campus.school_type]||'unverified'));put('heroGrades',summary(profile.grades_offered));
  const request=new URL(whatsappLink);request.searchParams.set('text',request.searchParams.get('text')+(lang==='ur'?' براہ کرم داخلے اور فیس کی تفصیلات بتائیں۔':' Please share admission and fee details.'));$('requestHero').href=request.href;
  const rep=new URL(whatsappLink);rep.searchParams.set('text',(lang==='ur'?'میں اس اسکول کا نمائندہ ہوں: ':'I am a school representative for ')+schoolCampus+' ('+org+'). '+locationString);$('representativeLink').href=rep.href;
