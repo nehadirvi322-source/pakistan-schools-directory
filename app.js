@@ -1113,9 +1113,80 @@ function sb4Render(){
 
 // Phase 4B: parent inquiries. Public site key only; never place a secret here.
 const SB4B_SITE_KEY = '0x4AAAAAAGi_5Oll8lfrLTco';
+// Structured child inquiry data uses the existing private message field.
+// No new API fields, table grants, or changes to CAPTCHA are required.
+const SB_CHILD_PREFIX='SB_CHILDREN_V1\n';
+function sbChildOptions(){
+ const grades=[['','Not specified','درج نہیں'],['Playgroup','Playgroup','پلے گروپ'],['Nursery','Nursery','نرسری'],['KG','Kindergarten / Prep','کنڈرگارٹن / پریپ'],...Array.from({length:12},(_,i)=>['Grade '+(i+1),'Grade '+(i+1),'جماعت '+(i+1)]),['O Level','O Level','او لیول'],['A Level','A Level','اے لیول'],['Not sure','Not sure','یقین نہیں']];
+ const ages=[['','Select age (optional)','عمر منتخب کریں (اختیاری)'],['Under 2','Under 2','دو سال سے کم'],...Array.from({length:17},(_,i)=>[String(i+2),String(i+2),String(i+2)]),['19+','19+','19+']];
+ const genders=[['','Prefer not to say','بتانا نہیں چاہتے'],['Boy','Boy','لڑکا'],['Girl','Girl','لڑکی'],['Other','Other','دیگر']];
+ const curricula=[['','Not specified','درج نہیں'],['Matric','Matric / National curriculum','میٹرک / قومی نصاب'],['Cambridge','Cambridge','کیمبرج'],['IB','International Baccalaureate','آئی بی'],['Other','Other','دیگر'],['Not sure','Not sure','یقین نہیں']];
+ return {grades,ages,genders,curricula};
+}
+function sbChildLabel(en,ur){
+ const node=document.createElement('span');
+ node.dataset.childEn=en;node.dataset.childUr=ur;node.textContent=sbText(en,ur);return node;
+}
+function sbChildFormInit(form){
+ const container=$('sbChildren'),count=$('sbChildCount'),add=$('sbAddChild');
+ if(!container||!count||!add)return null;
+ const {grades,ages,genders,curricula}=sbChildOptions();
+ const select=(field,options,required=false)=>{
+  const el=document.createElement('select');el.dataset.childField=field;el.required=required;
+  for(const [value,en,ur] of options){const op=document.createElement('option');op.value=value;op.dataset.childEn=en;op.dataset.childUr=ur;op.textContent=sbText(en,ur);el.append(op);}return el;
+ };
+ const label=(en,ur,control)=>{const el=document.createElement('label');el.append(sbChildLabel(en,ur),control);return el;};
+ const addCard=()=>{
+  const number=container.children.length+1;
+  const card=document.createElement('fieldset');card.className='sb-child-card';
+  const legend=document.createElement('legend');legend.append(sbChildLabel('Child '+number,'بچہ '+number));card.append(legend);
+  const grid=document.createElement('div');grid.className='sb-child-grid';
+  const name=document.createElement('input');name.type='text';name.maxLength=40;name.dir='auto';name.autocomplete='off';name.dataset.childField='first_name';
+  grid.append(label('First name (optional)','پہلا نام (اختیاری)',name),
+    label('Age (optional)','عمر (اختیاری)',select('age',ages)),
+    label('Gender (optional)','جنس (اختیاری)',select('gender',genders)),
+    label('Current grade (optional)','موجودہ جماعت (اختیاری)',select('current_grade',grades)),
+    label('Required admission grade','مطلوبہ داخلہ جماعت',select('required_grade',grades.map(x=>x[0]?x:['','Select grade','جماعت منتخب کریں']),true)),
+    label('Preferred curriculum (optional)','پسندیدہ نصاب (اختیاری)',select('curriculum',curricula)));
+  const now=new Date().getFullYear();
+  const months=['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const urMonths=['جنوری','فروری','مارچ','اپریل','مئی','جون','جولائی','اگست','ستمبر','اکتوبر','نومبر','دسمبر'];
+  grid.append(label('Admission month (optional)','داخلے کا مہینہ (اختیاری)',select('admission_month',[['','Month','مہینہ'],...months.map((m,i)=>[String(i+1).padStart(2,'0'),m,urMonths[i]])])),
+   label('Admission year (optional)','داخلے کا سال (اختیاری)',select('admission_year',[['','Year','سال'],...Array.from({length:5},(_,i)=>[String(now+i),String(now+i),String(now+i)])])));
+  card.append(grid);container.append(card);
+ };
+ const resize=n=>{n=Math.min(5,Math.max(1,Number(n)||1));while(container.children.length>n)container.lastElementChild.remove();while(container.children.length<n)addCard();count.value=String(n);add.disabled=n===5;};
+ count.addEventListener('change',()=>resize(count.value));
+ add.addEventListener('click',()=>{if(container.children.length<5){resize(container.children.length+1);container.lastElementChild.querySelector('input')?.focus();}});
+ $('languageButton').addEventListener('click',()=>{container.querySelectorAll('[data-child-en]').forEach(el=>{el.textContent=sbText(el.dataset.childEn,el.dataset.childUr);});});
+ resize(count.value);
+ return {read:()=>Array.from(container.children,card=>Object.fromEntries(Array.from(card.querySelectorAll('[data-child-field]'),el=>[el.dataset.childField,el.value.trim()]))),reset:()=>{container.replaceChildren();resize(1);}};
+}
+function sbEncodeChildInquiry(children,message){
+ const result=SB_CHILD_PREFIX+JSON.stringify({children,message:String(message||'').trim()});
+ if(result.length>2000)throw Error('Child inquiry exceeds message limit');
+ return result;
+}
+function sbDecodeChildInquiry(message){
+ if(typeof message!=='string'||!message.startsWith(SB_CHILD_PREFIX))return null;
+ try{const data=JSON.parse(message.slice(SB_CHILD_PREFIX.length));if(!Array.isArray(data.children)||data.children.length<1||data.children.length>5||!data.children.every(c=>c&&typeof c==='object'&&!Array.isArray(c))||typeof data.message!=='string')return null;return data;}catch{return null;}
+}
+function sbShowInquiryChildren(card,data){
+ const title=document.createElement('h4');title.textContent=sbText('Child / student details','بچے / طالب علم کی معلومات')+' ('+data.children.length+')';card.append(title);
+ for(const [i,child] of data.children.entries()){
+  const box=document.createElement('section');box.style.cssText='border:1px solid #d9e9ed;border-radius:10px;padding:12px;margin:8px 0;background:#f8fbfd;overflow-wrap:anywhere';
+  const h=document.createElement('strong');h.textContent=sbText('Child '+(i+1),'بچہ '+(i+1));box.append(h);
+  for(const [key,en,ur] of [['first_name','First name','پہلا نام'],['age','Age','عمر'],['gender','Gender','جنس'],['current_grade','Current grade','موجودہ جماعت'],['required_grade','Required grade','مطلوبہ جماعت'],['curriculum','Curriculum','نصاب'],['admission_month','Admission month','داخلے کا مہینہ'],['admission_year','Admission year','داخلے کا سال']]){
+   if(typeof child[key]!=='string'||!child[key])continue;
+   const p=document.createElement('p');p.textContent=sbText(en,ur)+': '+child[key];box.append(p);
+  }card.append(box);
+ }
+}
+
 function sb4bInit(){
  const form=$('sbInquiryForm');
  if(form){
+  const childForm=sbChildFormInit(form);
   let widget=null,token='',busy=false;
   const send=$('sbInquirySend');
   const msg=(en,ur,kind='')=>setStatus('sbInquiryStatus',sbText(en,ur),kind);
@@ -1124,8 +1195,13 @@ function sb4bInit(){
   const script=document.createElement('script');script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';script.async=true;
   script.onload=()=>{try{widget=window.turnstile.render('#sbCaptcha',{sitekey:SB4B_SITE_KEY,callback:v=>{token=v;sync();},'expired-callback':()=>{token='';sync();},'error-callback':()=>{token='';sync();msg('Verification unavailable. Please reload.','تصدیق دستیاب نہیں۔ صفحہ دوبارہ کھولیں۔','error');}});}catch{msg('Verification unavailable.','تصدیق دستیاب نہیں۔','error');}};
   script.onerror=()=>msg('Verification unavailable. Please reload.','تصدیق دستیاب نہیں۔ صفحہ دوبارہ کھولیں۔','error');document.head.append(script);
-  form.addEventListener('submit',async e=>{e.preventDefault();if(busy||!token||!validSetup())return;busy=true;sync();const body=Object.fromEntries(new FormData(form));body.captcha_token=token;
-   try{const result=await request('/functions/v1/submit-parent-inquiry',{method:'POST',body});if(result?.success!==true)throw Error('Submission failed');form.reset();msg('Inquiry submitted successfully. Thank you!','درخواست کامیابی سے بھیج دی گئی۔ شکریہ!','ok');}
+  form.addEventListener('submit',async e=>{e.preventDefault();if(busy||!token||!validSetup())return;const body=Object.fromEntries(new FormData(form));
+   if(childForm){
+    try{const children=childForm.read();body.grade=children.map(c=>c.required_grade).join(', ');body.message=sbEncodeChildInquiry(children,body.message);}
+    catch{msg('Please shorten the additional message or child names and retry.','اضافی پیغام یا نام مختصر کر کے دوبارہ کوشش کریں۔','error');return;}
+   }
+   busy=true;sync();body.captcha_token=token;
+   try{const result=await request('/functions/v1/submit-parent-inquiry',{method:'POST',body});if(result?.success!==true)throw Error('Submission failed');form.reset();childForm?.reset();msg('Inquiry submitted successfully. Thank you!','درخواست کامیابی سے بھیج دی گئی۔ شکریہ!','ok');}
    catch{msg('Unable to submit. Please verify again and retry.','درخواست نہیں بھیجی جا سکی۔ دوبارہ تصدیق کریں۔','error');}
    finally{token='';busy=false;sync();if(widget!==null)window.turnstile.reset(widget);}
   });
@@ -1145,7 +1221,9 @@ function sb4bInit(){
   try{const rows=await request('/rest/v1/parent_inquiries?select=id,parent_name,phone,email,province,district,city,preferred_school,grade,budget,message,status,admin_notes,created_at&order=created_at.desc&limit=100'+(filter.value?'&status=eq.'+encodeURIComponent(filter.value):''),{authenticated:true});if(!still())return;
    status(rows.length?`${rows.length} inquiries loaded.`:'No inquiries found.',rows.length?`${rows.length} درخواستیں لوڈ ہوئیں۔`:'کوئی درخواست نہیں ملی۔');
    for(const r of rows){const card=document.createElement('article');card.className='dataitem';const heading=document.createElement('h3');heading.textContent=r.parent_name||'—';card.append(heading);
-    for(const [key,en,ur] of [['phone','Phone','فون'],['email','Email','ای میل'],['province','Province','صوبہ'],['district','District','ضلع'],['city','City','شہر'],['preferred_school','School','اسکول'],['grade','Grade','جماعت'],['budget','Budget (PKR)','بجٹ'],['message','Message','پیغام'],['created_at','Received','موصول']]){if(!r[key])continue;const line=document.createElement('p');line.textContent=sbText(en,ur)+': '+r[key];card.append(line);}
+    const childData=sbDecodeChildInquiry(r.message);
+    for(const [key,en,ur] of [['phone','Phone','فون'],['email','Email','ای میل'],['province','Province','صوبہ'],['district','District','ضلع'],['city','City','شہر'],['preferred_school','School','اسکول'],['grade','Grade','جماعت'],['budget','Budget (PKR)','بجٹ'],['message','Message','پیغام'],['created_at','Received','موصول']]){const value=key==='message'&&childData?childData.message:r[key];if(!value)continue;const line=document.createElement('p');line.textContent=sbText(en,ur)+': '+value;card.append(line);}
+    if(childData)sbShowInquiryChildren(card,childData);
     const sl=document.createElement('label');sl.textContent=sbText('Status','حالت');const select=document.createElement('select');for(const [val,en,ur] of states){const opt=document.createElement('option');opt.value=val;opt.textContent=sbText(en,ur);select.append(opt);}select.value=r.status;sl.append(select);card.append(sl);
     const nl=document.createElement('label');nl.textContent=sbText('Private admin notes','نجی انتظامی نوٹس');const notes=document.createElement('textarea');notes.maxLength=4000;notes.value=r.admin_notes||'';nl.append(notes);card.append(nl);
     const actions=document.createElement('div');actions.className='formrow';const save=document.createElement('button');save.className='primary';save.type='button';save.textContent=sbText('Save changes','محفوظ کریں');const del=document.createElement('button');del.type='button';del.className='warning';del.textContent=sbText('Delete inquiry','درخواست حذف کریں');actions.append(save,del);card.append(actions);
